@@ -1280,6 +1280,98 @@ fun parseDshAdminSummary(el: JsonObject?): String? {
 }
 
 // ---------------------------------------------------------------------------
+// Ticket #9: /crash-logs (gateway crash records, defensive)
+// ---------------------------------------------------------------------------
+
+/** One source frame of a crash record: `file:line:column` (gateway.js etc.). */
+data class CrashFrame(val file: String, val line: Int, val column: Int)
+
+/**
+ * One gateway crash record (`safeCrashRecord` on the gateway). Only [at],
+ * [component] and [kind] are always present server-side; every other field
+ * is optional. [at] is epoch millis (0 when the row carried no usable time —
+ * the UI renders a placeholder). Unknown future component/kind values are
+ * preserved verbatim; missing/non-string ones fall back to the gateway's own
+ * defaults ("gateway" / "fatal").
+ */
+data class CrashLogEntry(
+  val at: Long,
+  val component: String,
+  val kind: String,
+  val exitCode: Int?,
+  val signal: String?,
+  val code: String?,
+  val errorName: String?,
+  val attempt: Int?,
+  val frames: List<CrashFrame>,
+)
+
+/** Supervisor recovery facts from a /crash-logs body (`recovery` object). */
+data class CrashRecovery(
+  val enabled: Boolean?,
+  val supervised: Boolean?,
+  val supervisorPid: Int?,
+)
+
+/**
+ * Parsed GET /crash-logs body: `{schema, recovery, records, upload:{schema,
+ * records}}` — [uploadRecords] is the gateway's upload-summary subset
+ * (recent records minus startup/manual-stop). Missing/malformed pieces parse
+ * to null/empty; nothing throws.
+ */
+data class CrashLogs(
+  val schema: Int?,
+  val recovery: CrashRecovery?,
+  val records: List<CrashLogEntry>,
+  val uploadRecords: List<CrashLogEntry>,
+)
+
+/** Parses one crash record row; null for non-object (malformed) rows. */
+fun parseCrashLogEntry(el: JsonElement?): CrashLogEntry? {
+  val o = el as? JsonObject ?: return null
+  val frames = (o["frames"] as? JsonArray)?.mapNotNull { f ->
+    val fo = f as? JsonObject ?: return@mapNotNull null
+    val file = fo.str("file")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    CrashFrame(file = file, line = fo.int("line") ?: 0, column = fo.int("column") ?: 0)
+  } ?: emptyList()
+  return CrashLogEntry(
+    at = o.lng("at") ?: parseTimeToEpochMs(o["at"]),
+    component = o.str("component")?.takeIf { it.isNotBlank() } ?: "gateway",
+    kind = o.str("kind")?.takeIf { it.isNotBlank() } ?: "fatal",
+    exitCode = o.int("exitCode"),
+    signal = o.str("signal")?.takeIf { it.isNotBlank() },
+    code = o.str("code")?.takeIf { it.isNotBlank() },
+    errorName = o.str("errorName")?.takeIf { it.isNotBlank() },
+    attempt = o.int("attempt"),
+    frames = frames,
+  )
+}
+
+private fun crashLogRecordsOf(el: JsonElement?): List<CrashLogEntry> =
+  (el as? JsonArray)?.mapNotNull { parseCrashLogEntry(it) } ?: emptyList()
+
+/**
+ * Parses a /crash-logs body (a bare records array is also accepted).
+ * Malformed rows are skipped individually; a malformed top level yields an
+ * empty [CrashLogs] — never throws.
+ */
+fun parseCrashLogs(el: JsonElement?): CrashLogs {
+  if (el is JsonArray) {
+    return CrashLogs(schema = null, recovery = null, records = crashLogRecordsOf(el), uploadRecords = emptyList())
+  }
+  val o = el as? JsonObject ?: return CrashLogs(null, null, emptyList(), emptyList())
+  val recovery = o.obj("recovery")?.let {
+    CrashRecovery(enabled = it.bool("enabled"), supervised = it.bool("supervised"), supervisorPid = it.int("supervisorPid"))
+  }
+  return CrashLogs(
+    schema = o.int("schema"),
+    recovery = recovery,
+    records = crashLogRecordsOf(o["records"]),
+    uploadRecords = crashLogRecordsOf(o.obj("upload")?.get("records")),
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 
@@ -1608,4 +1700,256 @@ private fun parsePendingQuestions(el: JsonElement?): List<PendingQuestion> {
       options = options,
     )
   }
+}
+
+// ---------------------------------------------------------------------------
+// Ticket #10: session compaction status -> one human line (defensive)
+// ---------------------------------------------------------------------------
+
+private fun compactionStateWord(raw: String?): String? =
+  raw?.trim()?.lowercase()?.replace('-', '_')?.replace(' ', '_')?.takeIf { it.isNotBlank() }
+
+private fun compactionIsDoneWord(w: String?): Boolean =
+  w == "complete" || w == "completed" || w == "done" || w == "finished"
+
+private fun compactionIsNoneWord(w: String?): Boolean =
+  w == "none" || w == "idle" || w == "not_scheduled" || w == "notscheduled" || w == "inactive"
+
+private fun compactionIsRunningWord(w: String?): Boolean =
+  w == "running" || w == "active" || w == "in_progress" || w == "inprogress" || w == "started"
+
+private fun compactionIsScheduledWord(w: String?): Boolean =
+  w == "scheduled" || w == "pending" || w == "queued" || w == "planned"
+
+private fun compactionIsFailedWord(w: String?): Boolean =
+  w == "failed" || w == "failure" || w == "error" || w == "errored"
+
+private fun formatCompactionTime(epochMs: Long): String? {
+  if (epochMs <= 0L) return null
+  return try {
+    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+    fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+    fmt.format(java.util.Date(epochMs))
+  } catch (_: Exception) {
+    null
+  }
+}
+
+/**
+ * Maps a `session.getCompactionStatus` payload (or the web command-status
+ * operation shape) to one line like `Compaction: scheduled in 3 steps`.
+ * Accepts wrapper objects (`operation`/`compact`/`compaction`), bare state
+ * strings, and the various field spellings the host/web client use.
+ * Missing/malformed input degrades to `Compaction: unknown` — never throws,
+ * never fabricates a time or count.
+ */
+fun compactionStatusText(el: JsonElement?): String {
+  var node: JsonElement? = el
+  if (node is JsonObject) {
+    val rootObj: JsonObject = node
+    for (key in listOf("operation", "compact", "compaction")) {
+      val inner = rootObj.obj(key)
+      if (inner != null) { node = inner; break }
+    }
+  }
+  if (node is JsonPrimitive && node.isString) {
+    val w = compactionStateWord(node.content)
+    return when {
+      compactionIsNoneWord(w) -> "Compaction: none"
+      compactionIsRunningWord(w) -> "Compaction: running"
+      compactionIsDoneWord(w) -> "Compaction: done"
+      compactionIsScheduledWord(w) -> "Compaction: scheduled"
+      compactionIsFailedWord(w) -> "Compaction: failed"
+      else -> "Compaction: unknown"
+    }
+  }
+  val o = node as? JsonObject ?: return "Compaction: unknown"
+  val phase = compactionStateWord(o.str("phase") ?: o.str("state") ?: o.str("status"))
+  val active = o.bool("active")
+  val steps = listOf("stepsUntilCompaction", "scheduledInSteps", "stepsUntil")
+    .firstNotNullOfOrNull { k -> o.int(k)?.takeIf { it >= 0 } }
+  val doneAtMs = listOf("completedAt", "finishedAt", "lastCompactedAt")
+    .firstNotNullOfOrNull { k -> parseTimeToEpochMs(o[k]).takeIf { it > 0L } }
+
+  // Failed beats everything else that carries a phase.
+  if (compactionIsFailedWord(phase)) {
+    val msg = o.str("message")?.trim()?.takeIf { it.isNotBlank() }
+    return if (msg != null) "Compaction: failed — $msg" else "Compaction: failed"
+  }
+  // Interrupted reads as unknown (matches the web client's placeholder).
+  if (phase == "interrupted" || phase == "aborted" || phase == "cancelled" || phase == "canceled") {
+    return "Compaction: unknown"
+  }
+  // Running: an explicitly active operation, or a running phase.
+  if (active == true || compactionIsRunningWord(phase)) return "Compaction: running"
+  // Done: explicit done wording, or a completion timestamp with no live state.
+  if (compactionIsDoneWord(phase) || (doneAtMs != null && (phase == null || compactionIsDoneWord(phase)))) {
+    val at = doneAtMs?.let { formatCompactionTime(it) }
+    return if (at != null) "Compaction: done at $at UTC" else "Compaction: done"
+  }
+  if (doneAtMs != null && phase == null && steps == null && active == null) {
+    val at = formatCompactionTime(doneAtMs)
+    return if (at != null) "Compaction: done at $at UTC" else "Compaction: done"
+  }
+  // Scheduled: a step count, or scheduled/pending wording.
+  if (steps != null) {
+    return if (steps == 1) "Compaction: scheduled in 1 step" else "Compaction: scheduled in $steps steps"
+  }
+  if (compactionIsScheduledWord(phase)) return "Compaction: scheduled"
+  // None: explicit none wording, or an inactive operation with nothing else.
+  if (compactionIsNoneWord(phase)) return "Compaction: none"
+  if (active == false) return "Compaction: none"
+  return "Compaction: unknown"
+}
+
+// ---------------------------------------------------------------------------
+// Ticket #11: /remote/api/command + command-status (async operations)
+// ---------------------------------------------------------------------------
+
+/** One async command operation (`operation` or legacy `compact` object). */
+data class CommandOperation(
+  val id: String?,
+  val startedAt: Long?,
+  val active: Boolean?,
+  val phase: String?,
+  val executed: Boolean?,
+  val message: String?,
+  val command: String?,
+)
+
+/** Parsed POST /remote/api/command response. */
+data class CommandSubmitResult(
+  val ok: Boolean,
+  val executed: Boolean?,
+  val accepted: Boolean,
+  val operation: CommandOperation?,
+)
+
+/** Parses one operation object; null for non-object input. */
+fun parseCommandOperation(el: JsonElement?): CommandOperation? {
+  val o = el as? JsonObject ?: return null
+  return CommandOperation(
+    id = o.str("id")?.takeIf { it.isNotBlank() },
+    startedAt = o.lng("startedAt"),
+    active = o.bool("active"),
+    phase = o.str("phase"),
+    executed = o.bool("executed"),
+    message = o.str("message")?.trim()?.takeIf { it.isNotBlank() },
+    command = o.str("command")?.trim()?.takeIf { it.isNotBlank() },
+  )
+}
+
+private fun commandOperationOf(o: JsonObject): CommandOperation? =
+  parseCommandOperation(o["operation"]) ?: parseCommandOperation(o["compact"])
+
+/** Parses a command submit response; missing fields degrade to null/false. */
+fun parseCommandSubmit(el: JsonElement?): CommandSubmitResult {
+  val o = el as? JsonObject
+    ?: return CommandSubmitResult(ok = false, executed = null, accepted = false, operation = null)
+  return CommandSubmitResult(
+    ok = o.bool("ok") == true,
+    executed = o.bool("executed"),
+    accepted = o.bool("accepted") == true,
+    operation = commandOperationOf(o),
+  )
+}
+
+/** Parses a command-status response body; null when no operation is present. */
+fun parseCommandStatus(el: JsonElement?): CommandOperation? {
+  val o = el as? JsonObject ?: return null
+  return commandOperationOf(o)
+}
+
+/** Normalized lifecycle phase of one command operation. */
+enum class CommandPhase {
+  PENDING, RUNNING, COMPLETED, FAILED, UNKNOWN;
+
+  fun isTerminal(): Boolean = this == COMPLETED || this == FAILED
+}
+
+/** Poll-loop decision for one status reading. */
+enum class PollDecision { RETRY, STOP }
+
+/** The verdict for one polled operation: its phase and whether to keep polling. */
+data class CommandVerdict(val phase: CommandPhase, val decision: PollDecision)
+
+private fun commandPhaseWord(raw: String?): String? =
+  raw?.trim()?.lowercase()?.replace('-', '_')?.replace(' ', '_')?.takeIf { it.isNotBlank() }
+
+/**
+ * Maps one polled operation to a verdict. Identity is checked first: an
+ * operation that is not the one we submitted (id mismatch, or startedAt
+ * mismatch for id-less compact operations) is UNKNOWN/STOP — another
+ * operation's terminal state must never be reported as ours.
+ * `executed == false` dominates as FAILED.
+ */
+fun verdictFor(op: CommandOperation?, expectedId: String?, expectedStartedAt: Long?): CommandVerdict {
+  if (op == null) return CommandVerdict(CommandPhase.UNKNOWN, PollDecision.STOP)
+  val identityMismatch = when {
+    expectedId != null && op.id != null -> op.id != expectedId
+    expectedId != null -> false
+    expectedStartedAt != null && op.id == null -> op.startedAt != expectedStartedAt
+    else -> false
+  }
+  if (identityMismatch) return CommandVerdict(CommandPhase.UNKNOWN, PollDecision.STOP)
+  if (op.executed == false) return CommandVerdict(CommandPhase.FAILED, PollDecision.STOP)
+  return when (commandPhaseWord(op.phase)) {
+    "pending", "queued", "waiting" -> CommandVerdict(CommandPhase.PENDING, PollDecision.RETRY)
+    "running", "in_progress", "inprogress", "active", "started", "executing" ->
+      CommandVerdict(CommandPhase.RUNNING, PollDecision.RETRY)
+    "complete", "completed", "done", "finished", "success", "succeeded", "ok" ->
+      CommandVerdict(CommandPhase.COMPLETED, PollDecision.STOP)
+    "failed", "failure", "error", "errored" ->
+      CommandVerdict(CommandPhase.FAILED, PollDecision.STOP)
+    null -> when (op.active) {
+      true -> CommandVerdict(CommandPhase.RUNNING, PollDecision.RETRY)
+      else -> CommandVerdict(CommandPhase.UNKNOWN, PollDecision.STOP)
+    }
+    else -> when (op.active) {
+      true -> CommandVerdict(CommandPhase.UNKNOWN, PollDecision.RETRY)
+      else -> CommandVerdict(CommandPhase.UNKNOWN, PollDecision.STOP)
+    }
+  }
+}
+
+/** Bounded backoff for command-status polling: 250ms doubling, capped. */
+const val COMMAND_POLL_MAX_DELAY_MS = 2_000L
+const val COMMAND_POLL_MAX_ATTEMPTS = 24
+const val COMMAND_POLL_MAX_DURATION_MS = 180_000L
+
+fun commandPollDelayMs(attempt: Int): Long {
+  val a = attempt.coerceAtLeast(0)
+  val shifted = 250L shl minOf(a, 10)
+  return minOf(shifted, COMMAND_POLL_MAX_DELAY_MS)
+}
+
+/** One-line chat outcome entry for a finished (or timed-out) command. */
+fun commandOutcomeText(
+  command: String,
+  phase: CommandPhase,
+  message: String?,
+  timedOut: Boolean = false,
+): String {
+  if (timedOut) {
+    return "Command accepted but outcome not confirmed: $command (still running when polling stopped; the command was not re-sent)"
+  }
+  val suffix = message?.trim()?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+  return when (phase) {
+    CommandPhase.COMPLETED -> "Command completed: $command$suffix"
+    CommandPhase.FAILED -> "Command failed: $command$suffix"
+    else -> "Command outcome unknown: $command"
+  }
+}
+
+/** Compaction line from a parsed command-status operation (web parity: compaction rides command-status). */
+fun compactionStatusText(op: CommandOperation?): String {
+  if (op == null) return "Compaction: unknown"
+  val obj = buildJsonObject {
+    op.active?.let { put("active", it) }
+    op.phase?.let { put("phase", it) }
+    op.message?.let { put("message", it) }
+    op.startedAt?.let { put("startedAt", it) }
+    op.executed?.let { put("executed", it) }
+  }
+  return compactionStatusText(obj)
 }

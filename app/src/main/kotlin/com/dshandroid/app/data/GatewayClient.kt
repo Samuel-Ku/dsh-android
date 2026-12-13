@@ -233,7 +233,7 @@ class GatewayClient(
    * command-status for completion); executed:false is reported as a
    * [GatewayException] so the caller can fall back to local handling.
    */
-  override suspend fun sendCommand(sessionId: String, text: String) {
+  override suspend fun sendCommand(sessionId: String, text: String): CommandSubmitResult {
     val body = buildJsonObject {
       put("sessionId", sessionId)
       put("line", text.trim())
@@ -246,13 +246,18 @@ class GatewayClient(
     }
     val obj = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
       ?: throw GatewayException(code = "bad-command-response", httpStatus = status, message = "Invalid command response")
-    if (obj.bool("ok") != true) {
+    val result = parseCommandSubmit(obj)
+    if (!result.ok) {
       throw GatewayException(code = "command-rejected", httpStatus = status, message = "Command rejected")
     }
-    if (obj.bool("executed") == false) {
+    if (result.executed == false) {
       throw GatewayException(code = "command-not-executed", httpStatus = status, message = "Command not executed")
     }
+    return result
   }
+
+  override suspend fun commandStatus(sessionId: String): CommandOperation? =
+    parseCommandStatus(remoteGet("/remote/api/command-status?sessionId=${enc(sessionId)}"))
 
   /** Creates a session by workspaceId (preferred) or raw cwd. Returns sessionId. */
   override suspend fun createSession(workspaceId: String?, cwd: String?, agentPreset: String?): String {
@@ -772,6 +777,23 @@ class GatewayClient(
 
   override suspend fun dshAdminInfo(): JsonObject? =
     adminGetOrNull("/admin/api/dsh", "/remote/admin/api/dsh")
+
+  // -- Ticket #9: gateway crash logs (diagnostics) ------------------------------
+
+  /**
+   * GET {base}/crash-logs with the standard auth headers (the gateway's
+   * `authorized()` accepts Bearer or ?token=). Body is
+   * {schema, recovery, records, upload:{schema, records}}; non-2xx throws
+   * via [httpError] (server {error} field when present), a malformed 200
+   * body throws bad-crash-logs-response.
+   */
+  override suspend fun crashLogs(): CrashLogs {
+    val (status, body) = httpGet("$base/crash-logs", timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("crash-logs", status, body)
+    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
+      ?: throw GatewayException(code = "bad-crash-logs-response", httpStatus = status, message = "Invalid crash-logs response")
+    return parseCrashLogs(parsed)
+  }
 
   /**
    * Tries [paths] in order: 404 falls through to the next path; any other

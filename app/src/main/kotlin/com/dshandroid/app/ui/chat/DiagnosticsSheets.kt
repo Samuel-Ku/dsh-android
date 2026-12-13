@@ -1,6 +1,7 @@
 package com.dshandroid.app.ui.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -24,11 +27,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dshandroid.app.data.CrashLogEntry
+import com.dshandroid.app.data.CrashLogs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * One diagnostics line, flattened for display in [DiagnosticsSheet].
@@ -70,6 +82,15 @@ data class ProfileRow(
  * (stale) list. With no rows and nothing loading, an empty-state line
  * pointing at pull-to-refresh is shown. The caller owns fetching the
  * diagnostics, sharing them, and dismissing the sheet.
+ *
+ * Ticket #9 additions: when [onSendTestNotification] is provided, a
+ * "Send test notification" section (with caption and optional
+ * [testNotificationFeedback]) sits above the list; below the diagnostic
+ * rows, a crash-logs section lists [crashLogs] entries (title/snippet rows,
+ * tap to expand the full record, "—" placeholders for missing fields) with
+ * its own loading/error/empty states driven by [crashLogsLoading] /
+ * [crashLogsError]. All new parameters default, so existing callers keep
+ * compiling unchanged.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +99,11 @@ fun DiagnosticsSheet(
   rows: List<DiagRow>,
   loading: Boolean,
   error: String?,
+  crashLogs: CrashLogs? = null,
+  crashLogsLoading: Boolean = false,
+  crashLogsError: String? = null,
+  onSendTestNotification: (() -> Unit)? = null,
+  testNotificationFeedback: String? = null,
   onRefresh: () -> Unit,
   onShare: () -> Unit,
   onDismiss: () -> Unit,
@@ -110,23 +136,36 @@ fun DiagnosticsSheet(
         )
       }
 
+      if (onSendTestNotification != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+          Button(onClick = onSendTestNotification, modifier = Modifier.fillMaxWidth()) {
+            Text("Send test notification")
+          }
+          Text(
+            text = "TEST — checks permission + channel + service delivery",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+          )
+          testNotificationFeedback?.takeIf { it.isNotBlank() }?.let { feedback ->
+            Text(
+              text = feedback,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 4.dp),
+            )
+          }
+        }
+      }
+
       when {
-        loading && rows.isEmpty() -> {
+        loading && rows.isEmpty() && crashLogs?.records.isNullOrEmpty() && !crashLogsLoading -> {
           Column(
             Modifier.fillMaxWidth().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             CircularProgressIndicator()
           }
-        }
-
-        rows.isEmpty() -> {
-          Text(
-            text = "No diagnostics yet — pull refresh.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
-          )
         }
 
         else -> {
@@ -144,8 +183,89 @@ fun DiagnosticsSheet(
                 )
               }
             }
-            items(rows, key = { it.label }, contentType = { "diagnostic" }) { row ->
-              DiagnosticRowItem(row = row)
+            if (rows.isEmpty()) {
+              item(key = "empty", contentType = "empty") {
+                Text(
+                  text = "No diagnostics yet — pull refresh.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(16.dp),
+                )
+              }
+            } else {
+              items(rows, key = { it.label }, contentType = { "diagnostic" }) { row ->
+                DiagnosticRowItem(row = row)
+              }
+            }
+
+            item(key = "crash-header", contentType = "crash-header") {
+              Text(
+                text = "Gateway crash logs",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+              )
+            }
+            crashLogs?.recovery?.let { recovery ->
+              item(key = "crash-recovery", contentType = "crash-recovery") {
+                Text(
+                  text = "Recovery: enabled=${recovery.enabled ?: "—"} · supervised=${recovery.supervised ?: "—"} · supervisorPid=${recovery.supervisorPid ?: "—"}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+              }
+            }
+            when {
+              crashLogsLoading -> {
+                item(key = "crash-loading", contentType = "crash-loading") {
+                  Text(
+                    text = "Loading crash logs…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                  )
+                }
+              }
+              crashLogsError != null -> {
+                item(key = "crash-error", contentType = "crash-error") {
+                  Text(
+                    text = crashLogsError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                  )
+                }
+              }
+              crashLogs == null -> {
+                item(key = "crash-unavailable", contentType = "crash-unavailable") {
+                  Text(
+                    text = "Crash logs unavailable — pull refresh.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                  )
+                }
+              }
+              crashLogs.records.isEmpty() -> {
+                item(key = "crash-empty", contentType = "crash-empty") {
+                  Text(
+                    text = "No crash records.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                  )
+                }
+              }
+              else -> {
+                itemsIndexed(
+                  crashLogs.records,
+                  key = { index, _ -> "crash-$index" },
+                  contentType = { _, _ -> "crash-entry" },
+                ) { _, entry ->
+                  CrashLogRowItem(entry = entry)
+                }
+              }
             }
           }
         }
@@ -196,6 +316,96 @@ private fun DiagnosticRowItem(row: DiagRow) {
       )
     }
   }
+}
+
+/** Epoch-millis crash time for display; "—" when the row carried no usable time. */
+private fun formatCrashTime(at: Long): String =
+  if (at <= 0L) "—" else SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(at))
+
+/**
+ * One gateway crash-log row: component/kind title, formatted time and a
+ * one-line snippet (code · error · signal · exit · attempt, "—" when the
+ * row carries none of them). Tapping expands the full record; absent
+ * optional fields render as "—" placeholders, never crash the sheet.
+ */
+@Composable
+private fun CrashLogRowItem(entry: CrashLogEntry) {
+  var expanded by remember { mutableStateOf(false) }
+  val snippet = listOfNotNull(
+    entry.code,
+    entry.errorName,
+    entry.signal,
+    entry.exitCode?.let { "exit $it" },
+    entry.attempt?.let { "attempt $it" },
+  ).joinToString(" · ").ifBlank { "—" }
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .clickable { expanded = !expanded }
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f)) {
+        Text(
+          text = "${entry.component.ifBlank { "—" }} · ${entry.kind.ifBlank { "—" }}",
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = formatCrashTime(entry.at),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+        )
+        Text(
+          text = snippet,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Text(
+        text = if (expanded) "▾" else "▸",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    if (expanded) {
+      Column(Modifier.padding(top = 8.dp)) {
+        CrashDetailLine("Time", if (entry.at > 0L) "${formatCrashTime(entry.at)} (${entry.at})" else "—")
+        CrashDetailLine("Component", entry.component.ifBlank { "—" })
+        CrashDetailLine("Kind", entry.kind.ifBlank { "—" })
+        CrashDetailLine("Code", entry.code ?: "—")
+        CrashDetailLine("Error", entry.errorName ?: "—")
+        CrashDetailLine("Signal", entry.signal ?: "—")
+        CrashDetailLine("Exit code", entry.exitCode?.toString() ?: "—")
+        CrashDetailLine("Attempt", entry.attempt?.toString() ?: "—")
+        CrashDetailLine(
+          "Frames",
+          if (entry.frames.isEmpty()) "—"
+          else entry.frames.joinToString("\n") { "${it.file}:${it.line}:${it.column}" },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun CrashDetailLine(label: String, value: String) {
+  Text(
+    text = label,
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+  )
+  Text(
+    text = value,
+    style = MaterialTheme.typography.bodySmall,
+    modifier = Modifier.padding(bottom = 6.dp),
+  )
 }
 
 /**

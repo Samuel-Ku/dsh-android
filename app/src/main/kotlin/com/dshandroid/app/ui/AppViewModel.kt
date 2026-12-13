@@ -29,6 +29,7 @@ import com.dshandroid.app.ui.chat.PromptPreset
 import com.dshandroid.app.ui.chat.PresetsStore
 import com.dshandroid.app.ui.chat.SlashSuggestion
 import com.dshandroid.app.ui.chat.parseModelsPayload
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -93,6 +94,9 @@ data class AppUiState(
     val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
     val checkingOpId: String? = null,
     val notifyPrefs: com.dshandroid.app.data.cache.NotifyPrefs = com.dshandroid.app.data.cache.NotifyPrefs(),
+    val composerPrefs: com.dshandroid.app.data.cache.ComposerPrefs = com.dshandroid.app.data.cache.ComposerPrefs(),
+    val compactionText: String? = null,
+    val commandOutcomes: List<String> = emptyList(),
     val profiles: List<com.dshandroid.app.data.cache.GatewayProfile> = emptyList(),
     val activeProfileId: String? = null,
     val profilesError: String? = null,
@@ -105,6 +109,10 @@ data class AppUiState(
     val diagCachedEvents: Int = 0,
     val diagPendingOps: Int = 0,
     val diagLoading: Boolean = false,
+    val crashLogs: com.dshandroid.app.data.CrashLogs? = null,
+    val crashLogsLoading: Boolean = false,
+    val crashLogsError: String? = null,
+    val diagTestNotificationFeedback: String? = null,
     val lanDiscovering: Boolean = false,
     val lanHosts: List<com.dshandroid.app.data.lan.LanHost> = emptyList(),
     val lanError: String? = null,
@@ -161,6 +169,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val opsJournal = com.dshandroid.app.data.cache.OperationsJournal(cacheDir)
     private var opsExecutor: com.dshandroid.app.data.OperationsExecutor? = null
     private val notifyPrefsStore = com.dshandroid.app.data.cache.NotifyPrefsStore(cacheDir)
+    private val composerPrefsStore = com.dshandroid.app.data.cache.ComposerPrefsStore(cacheDir)
+    private var commandPollJob: Job? = null
     private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
     private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
     private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
@@ -267,7 +277,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         com.dshandroid.app.notify.CatchUpWorker.schedulePeriodic(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = notifyPrefsStore.load()
-            _state.update { it.copy(notifyPrefs = prefs) }
+            val cprefs = composerPrefsStore.load()
+            _state.update { it.copy(notifyPrefs = prefs, composerPrefs = cprefs) }
             if (prefs.peaks) refreshPeakSchedule()
         }
         RemoteNotifyService.start(getApplication())
@@ -454,8 +465,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- chat ----------
 
+    /**
+     * Best-effort compaction line for the open session (ticket #10). Like
+     * the web client, compaction state rides the command-status operation;
+     * any failure or missing operation reads as "unknown" (still shown,
+     * so the wiring is visible), never a fabricated state.
+     */
+    fun loadCompaction(sessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            val op = runCatching {
+                withContext(Dispatchers.IO) { c.commandStatus(sessionId) }
+            }.getOrNull()
+            val text = com.dshandroid.app.data.compactionStatusText(op)
+            _state.update { s -> if (s.currentSessionId == sessionId) s.copy(compactionText = text) else s }
+        }
+    }
+
     fun openSession(sessionId: String) {
         val c = client ?: return
+        commandPollJob?.cancel()
         legacyReasoning.clear()
         _state.update {
             it.copy(
@@ -467,8 +496,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 chatError = null, modelsJson = null, parsedModels = null, modelsError = null,
                 projections = it.sessions.firstOrNull { s -> s.sessionId == sessionId }?.projections,
                 browserOpen = false,
+                compactionText = null,
             )
         }
+        loadCompaction(sessionId)
         loadPresets()
         loadSlashCatalog(sessionId)
         // Instant offline open from cache, then network truth merges over it.
@@ -544,24 +575,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun send(sessionId: String, text: String, attachments: List<ContentBlock>) {
+    /**
+     * Bounded read-only polling of an accepted async slash command
+     * (ticket #11). Never re-submits the command; stops on terminal state,
+     * attempt/duration budget, or session switch. Outcome lands as one
+     * chat entry in [AppUiState.commandOutcomes].
+     */
+    private fun startCommandPoll(
+        sessionId: String,
+        command: String,
+        submitted: com.dshandroid.app.data.CommandOperation,
+    ) {
+        val c = client ?: return
+        commandPollJob?.cancel()
+        commandPollJob = viewModelScope.launch {
+            var attempt = 0
+            val startedAt = System.currentTimeMillis()
+            var lastPhase = com.dshandroid.app.data.CommandPhase.RUNNING
+            var lastMessage: String? = submitted.message
+            var timedOut = true
+            while (attempt < com.dshandroid.app.data.COMMAND_POLL_MAX_ATTEMPTS &&
+                System.currentTimeMillis() - startedAt < com.dshandroid.app.data.COMMAND_POLL_MAX_DURATION_MS
+            ) {
+                kotlinx.coroutines.delay(com.dshandroid.app.data.commandPollDelayMs(attempt))
+                if (_state.value.currentSessionId != sessionId) return@launch
+                val op = runCatching {
+                    withContext(Dispatchers.IO) { c.commandStatus(sessionId) }
+                }.getOrNull()
+                val verdict = com.dshandroid.app.data.verdictFor(op, submitted.id, submitted.startedAt)
+                lastPhase = verdict.phase
+                lastMessage = op?.message ?: lastMessage
+                if (verdict.decision == com.dshandroid.app.data.PollDecision.STOP) {
+                    timedOut = false
+                    break
+                }
+                attempt++
+            }
+            if (_state.value.currentSessionId != sessionId) return@launch
+            val text = com.dshandroid.app.data.commandOutcomeText(command, lastPhase, lastMessage, timedOut = timedOut)
+            _state.update { it.copy(commandOutcomes = (it.commandOutcomes + text).takeLast(20)) }
+        }
+    }
+
+    fun send(sessionId: String, text: String, attachments: List<ContentBlock>, mode: String = "queue") {
         val c = client ?: return
         _state.update { it.copy(sending = true, chatError = null) }
         viewModelScope.launch {
             try {
                 val trimmed = text.trim()
                 if (trimmed.startsWith("/") && attachments.isEmpty()) {
-                    c.sendCommand(sessionId, trimmed)
+                    val submit = c.sendCommand(sessionId, trimmed)
+                    val op = submit.operation
+                    if (submit.accepted && op != null) {
+                        startCommandPoll(sessionId, trimmed, op)
+                    }
                 } else {
                     val content = mutableListOf<ContentBlock>()
                     attachments.forEach { content += it }
                     if (trimmed.isNotEmpty()) content += ContentBlock.Text(trimmed)
                     if (content.isEmpty()) return@launch
                     if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
-                        val payload = promptPayload(sessionId, content)
+                        val payload = promptPayload(sessionId, content, mode)
                         opsExecutor!!.execute("session.prompt", payload, sessionId)
                     } else {
-                        c.prompt(sessionId, content)
+                        c.prompt(sessionId, content, mode)
                     }
                     // Delivered: drop any queued copy of the same text for this session.
                     withContext(Dispatchers.IO) {
@@ -672,10 +749,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-    private fun promptPayload(sessionId: String, content: List<ContentBlock>) =
+    private fun promptPayload(sessionId: String, content: List<ContentBlock>, mode: String = "queue") =
         kotlinx.serialization.json.buildJsonObject {
             put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId))
-            put("mode", kotlinx.serialization.json.JsonPrimitive("queue"))
+            put("mode", kotlinx.serialization.json.JsonPrimitive(mode))
             put("content", kotlinx.serialization.json.JsonArray(content.map { it.toJson() }))
         }
 
@@ -928,6 +1005,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeTurnDiffFile() = _state.update { it.copy(selectedDiffIndex = null, turnDiffText = null) }
 
+    // ---------- composer prefs (issue #6) ----------
+
+    fun setComposerPrefs(prefs: com.dshandroid.app.data.cache.ComposerPrefs) {
+        _state.update { it.copy(composerPrefs = prefs) }
+        viewModelScope.launch(Dispatchers.IO) { composerPrefsStore.save(prefs) }
+    }
+
     // ---------- notify prefs / peaks ----------
 
     fun setNotifyPrefs(prefs: com.dshandroid.app.data.cache.NotifyPrefs) {
@@ -1072,9 +1156,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val dshText = runCatching { c.dshAdminInfo() }.getOrNull()
                     ?.let { com.dshandroid.app.data.parseDshAdminSummary(it) }
                 _state.update { it.copy(relayStatusText = relayText, dshAdminText = dshText) }
+                fetchCrashLogs(c)
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
+        }
+    }
+
+    /**
+     * Ticket #9: loads GET /crash-logs into diagnostics state (called from
+     * [refreshDiagnostics], i.e. when Diagnostics opens and on Refresh).
+     * Failures land in crashLogsError and clear the loading flag; previous
+     * records are kept so a transient failure does not blank the section.
+     */
+    private suspend fun fetchCrashLogs(c: GatewayApi) {
+        _state.update { it.copy(crashLogsLoading = true, crashLogsError = null) }
+        try {
+            val logs = c.crashLogs()
+            _state.update { it.copy(crashLogs = logs, crashLogsLoading = false, crashLogsError = null) }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(crashLogsLoading = false) }
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(crashLogsLoading = false, crashLogsError = e.message ?: "Crash logs unavailable") }
+        }
+    }
+
+    /** Standalone crash-logs reload for the diagnostics sheet. */
+    fun loadCrashLogs() {
+        val c = client ?: return
+        viewModelScope.launch { fetchCrashLogs(c) }
+    }
+
+    /** Ticket #9: posts the clearly-labeled TEST notification and records the outcome for the sheet. */
+    fun sendTestNotification() {
+        val posted = RemoteNotifyService.postTestNotification(getApplication())
+        _state.update {
+            it.copy(
+                diagTestNotificationFeedback = if (posted) {
+                    "Test notification sent — check your notification shade."
+                } else {
+                    "Test notification was not posted — check notification permission and channel settings."
+                }
+            )
         }
     }
 
@@ -1100,6 +1224,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Relay: ${s.relayStatusText ?: "?"}")
             appendLine("DSH host: ${s.dshAdminText ?: "?"}")
             appendLine("Plugins: ${s.plugins.size} (${s.plugins.count { it.enabled }} enabled)")
+            appendLine("Crash logs: ${s.crashLogs?.records?.size ?: "?"}")
+            s.crashLogsError?.let { appendLine("Crash logs error: $it") }
+            s.crashLogs?.recovery?.let { appendLine("Crash recovery: enabled=${it.enabled} supervised=${it.supervised} supervisorPid=${it.supervisorPid}") }
+            s.crashLogs?.records?.forEach { entry ->
+                appendLine(
+                    "  ${entry.component}/${entry.kind} at=${entry.at} code=${entry.code ?: "—"} error=${entry.errorName ?: "—"} " +
+                        "signal=${entry.signal ?: "—"} exit=${entry.exitCode ?: "—"} attempt=${entry.attempt ?: "—"} " +
+                        "frames=${entry.frames.joinToString(",") { frame -> "${frame.file}:${frame.line}:${frame.column}" }}"
+                )
+            }
         }
     }
 

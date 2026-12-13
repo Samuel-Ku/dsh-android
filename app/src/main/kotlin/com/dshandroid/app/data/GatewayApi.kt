@@ -39,7 +39,10 @@ interface GatewayApi {
   suspend fun prompt(sessionId: String, content: List<ContentBlock>, mode: String = "queue")
 
   /** Slash-command diversion to /remote/api/command; throws when rejected/not executed. */
-  suspend fun sendCommand(sessionId: String, text: String)
+  suspend fun sendCommand(sessionId: String, text: String): CommandSubmitResult
+
+  /** GET /remote/api/command-status for the session's latest async command operation. */
+  suspend fun commandStatus(sessionId: String): CommandOperation?
 
   /** Creates a session by workspaceId (preferred) or raw cwd. Returns the new sessionId. */
   suspend fun createSession(workspaceId: String? = null, cwd: String? = null, agentPreset: String? = null): String
@@ -255,4 +258,13 @@ interface GatewayApi {
 
   /** GET /admin/api/dsh (fallback /remote/admin/api/dsh); null on any failure. */
   suspend fun dshAdminInfo(): JsonObject?
+
+  // -- Ticket #9: gateway crash logs (diagnostics) ------------------------------
+
+  /**
+   * GET /crash-logs on the gateway origin (Bearer auth, like every other
+   * read). HTTP errors throw [GatewayException]; a 200 body parses
+   * defensively (missing fields default, malformed rows skipped).
+   */
+  suspend fun crashLogs(): CrashLogs
 }

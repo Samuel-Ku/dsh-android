@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,6 +117,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                         if (!usage.isNullOrBlank()) {
                             Text(usage, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                         }
+                        if (!state.compactionText.isNullOrBlank()) {
+                            Text(state.compactionText!!, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("‹") } },
@@ -142,6 +147,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (state.chatError != null) {
                 Text(state.chatError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+            state.commandOutcomes.lastOrNull()?.let { outcome ->
+                Text(outcome, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             }
             Box(modifier = Modifier.weight(1f)) {
                 if (state.loadingHistory && state.events.isEmpty()) {
@@ -229,7 +237,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             }
             Composer(
                 state = state, text = composerText, onTextChange = { composerText = it },
-                onSend = { text, attachments -> vm.send(sessionId, text, attachments) },
+                onSend = { text, attachments, mode -> vm.send(sessionId, text, attachments, mode) },
                 vm = vm, sessionId = sessionId, onOpenBrowser = { vm.openBrowser() },
             )
         }
@@ -614,9 +622,15 @@ private fun extractPlanTitle(plan: kotlinx.serialization.json.JsonObject?): Stri
 @Composable
 private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
     val listState = rememberLazyListState()
-    val itemCount = state.events.size + if (state.hasMoreHistory) 1 else 0
-    LaunchedEffect(state.events.size) {
-        if (state.events.isNotEmpty()) listState.animateScrollToItem(itemCount - 1)
+    // View-layer filter only (ticket #8): cache/history/realtime untouched.
+    val visibleEvents = remember(state.events, state.composerPrefs.hideToolCalls) {
+        if (state.composerPrefs.hideToolCalls) {
+            state.events.filterNot { it.type == "tool/call" || it.type == "tool/result" }
+        } else state.events
+    }
+    val itemCount = visibleEvents.size + if (state.hasMoreHistory) 1 else 0
+    LaunchedEffect(visibleEvents.size) {
+        if (visibleEvents.isNotEmpty()) listState.animateScrollToItem(itemCount - 1)
     }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.hasMoreHistory) {
@@ -624,7 +638,7 @@ private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onI
                 OutlinedButton(onClick = { vm.loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("Load older messages") }
             }
         }
-        items(state.events, key = { it.seq }, contentType = { it.type }) { event ->
+        items(visibleEvents, key = { it.seq }, contentType = { it.type }) { event ->
             EventRow(event = event, state = state, vm = vm, sessionId = sessionId, onImageClick = onImageClick, onTurnChanges = onTurnChanges)
         }
     }
@@ -694,8 +708,12 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
             }
         }
         is ParsedBlock.FileRef -> Text("[file: ${block.name ?: block.ref.name ?: "attachment"}]", style = MaterialTheme.typography.bodySmall)
-        is ParsedBlock.ToolCall -> ToolLine(name = block.name, body = block.argumentsJson, isError = false)
-        is ParsedBlock.ToolResult -> ToolLine(name = "result", body = block.resultText, isError = block.isError)
+        is ParsedBlock.ToolCall -> if (!state.composerPrefs.hideToolCalls) {
+            ToolLine(name = block.name, body = block.argumentsJson, isError = false)
+        }
+        is ParsedBlock.ToolResult -> if (!state.composerPrefs.hideToolCalls) {
+            ToolLine(name = "result", body = block.resultText, isError = block.isError)
+        }
     }
 }
 
@@ -801,7 +819,7 @@ private fun Composer(
     vm: AppViewModel,
     sessionId: String,
     onOpenBrowser: () -> Unit,
-    onSend: (String, List<ContentBlock>) -> Unit,
+    onSend: (String, List<ContentBlock>, String) -> Unit,
 ) {
     var attachments by remember(sessionId) { mutableStateOf<List<ContentBlock>>(emptyList()) }
     var preparing by remember { mutableStateOf(false) }
@@ -872,19 +890,42 @@ private fun Composer(
                     == android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) launchSpeech() else micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
             }) { Text("🎤") }
+            fun sendCurrent(mode: String) {
+                val t = text; val a = attachments
+                if (t.isNotBlank() || a.isNotEmpty()) { onSend(t, a, mode); onTextChange(""); attachments = emptyList() }
+            }
             OutlinedTextField(
                 value = text, onValueChange = onTextChange,
                 placeholder = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.composer_hint)) },
                 modifier = Modifier.weight(1f), maxLines = 6,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = if (state.composerPrefs.enterToSend) androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSend = { if (state.composerPrefs.enterToSend) sendCurrent("queue") },
+                ),
             )
-            Button(
-                onClick = {
-                    val t = text; val a = attachments
-                    if (t.isNotBlank() || a.isNotEmpty()) { onSend(t, a); onTextChange(""); attachments = emptyList() }
-                },
-                enabled = !state.sending && !preparing,
-                modifier = Modifier.padding(start = 8.dp),
-            ) { Text(if (state.sending) "…" else "Send") }
+            // Tap = queue (default); long-press = steer the running turn now.
+            Box(
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(if (!state.sending && !preparing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                    .combinedClickable(
+                        enabled = !state.sending && !preparing,
+                        onClickLabel = "Send (queue)",
+                        onLongClickLabel = "Send now (steer)",
+                        onClick = { sendCurrent("queue") },
+                        onLongClick = { sendCurrent("steer") },
+                    )
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    if (state.sending) "…" else "Send",
+                    color = if (!state.sending && !preparing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
         if (preparing) Text("Preparing attachment…", style = MaterialTheme.typography.bodySmall)
     }

@@ -48,6 +48,9 @@ object NotifyPolicy {
   /** Collapsed "several sessions finished" notification id. Reserved. */
   const val SUMMARY_NOTIFICATION_ID = 1002
 
+  /** Diagnostics test-notification id (ticket #9). Reserved; never derived from a key. */
+  const val TEST_NOTIFICATION_ID = 1003
+
   /** How long the service holds a burst of frames before flushing alerts. */
   const val BATCH_WINDOW_MS: Long = 750L
 
