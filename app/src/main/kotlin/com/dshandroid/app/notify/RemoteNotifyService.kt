@@ -355,19 +355,7 @@ class RemoteNotifyService : Service() {
     }
   }
 
-  private fun createChannels() {
-    if (Build.VERSION.SDK_INT < 26) return
-    val manager = notificationManager() ?: return
-    val channels = listOf(
-      NotificationChannel(CH_FOREGROUND, "Background alerts", NotificationManager.IMPORTANCE_LOW).apply { description = "Connection status of the background receiver" },
-      NotificationChannel(CH_ALERT, "Approvals & questions", NotificationManager.IMPORTANCE_HIGH).apply { description = "Requests that need your answer" },
-      NotificationChannel(CH_TASK, "Session activity", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "Sessions that finished, completed a goal, or errored"
-        enableVibration(true)
-      },
-    )
-    channels.forEach { manager.createNotificationChannel(it) }
-  }
+  private fun createChannels() = createChannels(this)
 
   private fun buildForegroundNotification(text: String): Notification =
     NotificationCompat.Builder(this, CH_FOREGROUND)
@@ -389,20 +377,7 @@ class RemoteNotifyService : Service() {
     }
   }
 
-  private fun canNotify(): Boolean {
-    val manager = notificationManager() ?: return false
-    if (!manager.areNotificationsEnabled()) return false
-    if (Build.VERSION.SDK_INT >= 33 &&
-      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    ) {
-      return false
-    }
-    if (Build.VERSION.SDK_INT >= 26) {
-      val alert = manager.getNotificationChannel(CH_ALERT)
-      if (alert != null && alert.importance == NotificationManager.IMPORTANCE_NONE) return false
-    }
-    return true
-  }
+  private fun canNotify(): Boolean = canNotify(this)
 
   private fun notifySafely(notificationId: Int, notification: Notification) {
     try {
@@ -466,6 +441,81 @@ class RemoteNotifyService : Service() {
     }
 
     fun isAppForeground(): Boolean = foregroundState
+
+    /** Creates the three notification channels (shared by the service instance and [postTestNotification]). */
+    fun createChannels(context: Context) {
+      if (Build.VERSION.SDK_INT < 26) return
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      val channels = listOf(
+        NotificationChannel(CH_FOREGROUND, "Background alerts", NotificationManager.IMPORTANCE_LOW).apply { description = "Connection status of the background receiver" },
+        NotificationChannel(CH_ALERT, "Approvals & questions", NotificationManager.IMPORTANCE_HIGH).apply { description = "Requests that need your answer" },
+        NotificationChannel(CH_TASK, "Session activity", NotificationManager.IMPORTANCE_HIGH).apply {
+          description = "Sessions that finished, completed a goal, or errored"
+          enableVibration(true)
+        },
+      )
+      channels.forEach { manager.createNotificationChannel(it) }
+    }
+
+    /** Notification gates (master switch, POST_NOTIFICATIONS on API 33+, alert-channel importance). */
+    fun canNotify(context: Context): Boolean {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+      if (!manager.areNotificationsEnabled()) return false
+      if (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) {
+        return false
+      }
+      if (Build.VERSION.SDK_INT >= 26) {
+        val alert = manager.getNotificationChannel(CH_ALERT)
+        if (alert != null && alert.importance == NotificationManager.IMPORTANCE_NONE) return false
+      }
+      return true
+    }
+
+    /**
+     * Ticket #9 diagnostics check: posts a clearly-labeled TEST notification
+     * through the same alert channel + builder shape as approval alerts
+     * ([RemoteNotifyService.alertBuilder]), but with no actions attached and
+     * independent of the approvals/questions/task presence prefs — it only
+     * proves permission + channel + delivery work. Returns true when the
+     * notification was handed to the manager.
+     */
+    fun postTestNotification(context: Context): Boolean {
+      createChannels(context)
+      if (!canNotify(context)) return false
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+      val title = "TEST notification — DSH Android"
+      val body = "This is a test from Diagnostics. If you see this, notification permission, channel and delivery work."
+      val openIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val pending = PendingIntent.getActivity(
+        context,
+        NotifyPolicy.TEST_NOTIFICATION_ID,
+        openIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val notification = NotificationCompat.Builder(context, CH_ALERT)
+        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setContentIntent(pending)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(false)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .build()
+      return try {
+        manager.notify(NotifyPolicy.TEST_NOTIFICATION_ID, notification)
+        true
+      } catch (e: RuntimeException) {
+        Log.w(TAG, "test notification failed: ${e.javaClass.simpleName}")
+        false
+      }
+    }
 
     /** Idempotent start; logs instead of throwing when the platform refuses a background start. */
     fun start(context: Context) {

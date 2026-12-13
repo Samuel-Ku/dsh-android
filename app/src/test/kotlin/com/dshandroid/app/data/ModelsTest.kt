@@ -907,4 +907,82 @@ class ModelsTest {
     assertEquals(0, parseFsListResult(obj("""{"path":"/x"}""")).entries.size)
     assertEquals(0, parseFsListResult(obj("""{}""")).entries.size)
   }
+
+  // -- Ticket #9: /crash-logs parsing -------------------------------------------
+
+  @Test fun parseCrashLogs_exactGatewayShape() {
+    val logs = parseCrashLogs(
+      obj(
+        """{"schema":1,"recovery":{"enabled":true,"supervised":false,"supervisorPid":0},"records":[{"at":1700000000000,"component":"gateway","kind":"fatal","code":"EADDRINUSE","errorName":"Error","frames":[{"file":"gateway.js","line":8733,"column":14}]},{"at":1700000001000,"component":"dsh","kind":"exit","exitCode":1,"signal":"SIGTERM","attempt":2}],"upload":{"schema":1,"records":[{"at":1700000001000,"component":"dsh","kind":"exit"}]}}"""
+      )
+    )
+    assertEquals(1, logs.schema)
+    assertEquals(CrashRecovery(true, false, 0), logs.recovery)
+    assertEquals(
+      listOf(
+        CrashLogEntry(
+          1_700_000_000_000L, "gateway", "fatal", null, null, "EADDRINUSE", "Error", null,
+          listOf(CrashFrame("gateway.js", 8733, 14)),
+        ),
+        CrashLogEntry(1_700_000_001_000L, "dsh", "exit", 1, "SIGTERM", null, null, 2, emptyList()),
+      ),
+      logs.records,
+    )
+    assertEquals(
+      listOf(CrashLogEntry(1_700_000_001_000L, "dsh", "exit", null, null, null, null, null, emptyList())),
+      logs.uploadRecords,
+    )
+  }
+
+  @Test fun parseCrashLogs_missingFieldsDefault() {
+    val bare = parseCrashLogs(obj("""{"records":[{}]}"""))
+    assertNull(bare.schema)
+    assertNull(bare.recovery)
+    assertEquals(emptyList<CrashLogEntry>(), bare.uploadRecords)
+    assertEquals(
+      listOf(CrashLogEntry(0L, "gateway", "fatal", null, null, null, null, null, emptyList())),
+      bare.records,
+    )
+    // Partial recovery keeps what arrived; the rest stays null.
+    assertEquals(CrashRecovery(true, null, null), parseCrashLogs(obj("""{"recovery":{"enabled":true}}""")).recovery)
+    assertEquals(CrashLogs(null, null, emptyList(), emptyList()), parseCrashLogs(obj("""{}""")))
+  }
+
+  @Test fun parseCrashLogs_malformedRowsSkippedOrDefaulted() {
+    val logs = parseCrashLogs(
+      obj(
+        """{"records":["garbage",42,null,{"kind":42,"component":true,"at":"soon","signal":7},{"component":"future","kind":"future-kind","at":"2023-11-14T22:13:20Z","exitCode":"2","attempt":"3","frames":[{"file":"gateway.js","line":10,"column":5},{"line":3},{"file":"index.js"}]}]}"""
+      )
+    )
+    assertEquals(2, logs.records.size)
+    // Non-string identity fields fall back to gateway defaults; bad time -> 0.
+    assertEquals(
+      CrashLogEntry(0L, "gateway", "fatal", null, null, null, null, null, emptyList()),
+      logs.records[0],
+    )
+    // Unknown future component/kind preserved verbatim; numeric strings parsed;
+    // ISO time parsed; frameless rows dropped per-frame, missing line/col -> 0.
+    assertEquals(
+      CrashLogEntry(
+        1_700_000_000_000L, "future", "future-kind", 2, null, null, null, 3,
+        listOf(CrashFrame("gateway.js", 10, 5), CrashFrame("index.js", 0, 0)),
+      ),
+      logs.records[1],
+    )
+    assertNull(parseCrashLogEntry(null))
+    assertNull(parseCrashLogEntry(el("\"nope\"")))
+    assertNull(parseCrashLogEntry(el("42")))
+  }
+
+  @Test fun parseCrashLogs_malformedTopLevelIsEmpty() {
+    val empty = CrashLogs(null, null, emptyList(), emptyList())
+    assertEquals(empty, parseCrashLogs(null))
+    assertEquals(empty, parseCrashLogs(el("\"nope\"")))
+    assertEquals(empty, parseCrashLogs(el("42")))
+    assertEquals(empty, parseCrashLogs(obj("""{"records":"broken","recovery":"broken","upload":42}""")))
+    assertEquals(CrashRecovery(null, null, null), parseCrashLogs(obj("""{"recovery":{}}""")).recovery)
+    // Bare records array accepted.
+    val bare = parseCrashLogs(el("""[{"at":5,"kind":"startup"}]"""))
+    assertEquals(listOf(CrashLogEntry(5L, "gateway", "startup", null, null, null, null, null, emptyList())), bare.records)
+  }
 }

@@ -334,6 +334,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_task_done), p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
                     PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_silence_fg), p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
                     PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_peaks), p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    val cp = state.composerPrefs
+                    PrefRow("Enter sends message", cp.enterToSend) { vm.setComposerPrefs(cp.copy(enterToSend = it)) }
+                    PrefRow("Hide tool calls", cp.hideToolCalls) { vm.setComposerPrefs(cp.copy(hideToolCalls = it)) }
                     Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.theme_seed_label), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                         com.dshandroid.app.ui.theme.ThemeSeedOptions.forEachIndexed { idx, (name, argb) ->
@@ -421,6 +424,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             rows = rows,
             loading = state.diagLoading,
             error = null,
+            crashLogs = state.crashLogs,
+            crashLogsLoading = state.crashLogsLoading,
+            crashLogsError = state.crashLogsError,
+            onSendTestNotification = { vm.sendTestNotification() },
+            testNotificationFeedback = state.diagTestNotificationFeedback,
             onRefresh = { vm.refreshDiagnostics() },
             onShare = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
