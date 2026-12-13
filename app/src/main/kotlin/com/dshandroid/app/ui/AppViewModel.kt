@@ -189,10 +189,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val active = profilesStore.activeId()
             _state.update { it.copy(profiles = profiles, activeProfileId = active) }
-            // If the active profile is an E2EE relay profile, the plain client
-            // started above cannot reach it — restart with the pinned transport.
+            // Reconcile the plain client started above with the active
+            // profile: it may be an E2EE relay profile (needs the pinned
+            // transport), or ConfigStore may simply be stale relative to
+            // ProfilesStore if a previous switch was interrupted.
             val activeProfile = profilesStore.loadActive()
-            if (activeProfile != null && relayStore.load(activeProfile.id) != null) {
+            val stale = cfg == null || cfg.baseUrl != activeProfile?.baseUrl ||
+                cfg.token != activeProfile?.token || cfg.clientId != activeProfile?.clientId
+            if (activeProfile != null && (stale || relayStore.load(activeProfile.id) != null)) {
                 withContext(Dispatchers.Main) {
                     switchProfile(activeProfile.id)
                 }
