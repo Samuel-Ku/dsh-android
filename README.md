@@ -30,7 +30,12 @@ operations receipts, peak reminders, E2EE relay profiles (persistent
 pinned-TLS transport), diagnostics with shareable report, voice input,
 screenshot markup, EN + UK main-surface strings. 170 unit tests.
 
-Deliberate boundaries: gateway **admin write actions stay desktop-side**
+E2EE relay transport is unit-tested with real certificates and the LAN
+pairing protocol was verified live against gateway code, but a full
+broker deployment (public host, domain, HTTPS enrollment with a trusted
+CA, invite issuance) was not exercised end-to-end — that part is
+operations setup, not app code. Deliberate boundaries: gateway
+**admin write actions stay desktop-side**
 (phone is read/probe + chat operations only, by security design);
 announcement version gating matches the host rules; GenUI `echart` raw
 option objects fall back to a safe text rendering; full i18n of every
