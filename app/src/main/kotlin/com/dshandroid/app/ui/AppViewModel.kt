@@ -8,13 +8,22 @@ import androidx.lifecycle.viewModelScope
 import com.dshandroid.app.data.AttachmentRef
 import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.ContentBlock
+import com.dshandroid.app.data.GatewayApi
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.SessionSummary
 import com.dshandroid.app.data.Workspace
+import com.dshandroid.app.notify.RemoteNotifyService
 import com.dshandroid.app.settings.ConfigStore
+import com.dshandroid.app.ui.chat.FsEntry
+import com.dshandroid.app.ui.chat.ModelOption
+import com.dshandroid.app.ui.chat.ParsedModels
+import com.dshandroid.app.ui.chat.PromptPreset
+import com.dshandroid.app.ui.chat.PresetsStore
+import com.dshandroid.app.ui.chat.SlashSuggestion
+import com.dshandroid.app.ui.chat.parseModelsPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +55,18 @@ data class AppUiState(
     val chatError: String? = null,
     val attachedImagesBase64: Map<String, String> = emptyMap(),
     val modelsJson: JsonObject? = null,
+    /** projections.values for the open session (goal/todos/plan/context). */
+    val projections: JsonObject? = null,
+    val parsedModels: ParsedModels? = null,
+    val modelsLoading: Boolean = false,
+    val modelsError: String? = null,
+    val presets: List<PromptPreset> = emptyList(),
+    val slashCatalog: List<SlashSuggestion> = emptyList(),
+    val browserOpen: Boolean = false,
+    val browserPath: String = "",
+    val browserEntries: List<FsEntry> = emptyList(),
+    val browserLoading: Boolean = false,
+    val browserError: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -53,7 +74,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(AppUiState(config = store.load()))
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
-    private var client: GatewayClient? = null
+    private var client: GatewayApi? = null
+    private val presetsStore = PresetsStore(app)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -87,6 +109,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         realtimeJob?.cancel(); realtimeJob = null
+        RemoteNotifyService.stop(getApplication())
         client = null
         store.clear()
         _state.value = AppUiState()
@@ -95,6 +118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean) {
         val c = GatewayClient(cfg.baseUrl, cfg.token, cfg.clientId)
         client = c
+        RemoteNotifyService.start(getApplication())
         refreshSessions()
         realtimeJob?.cancel()
         realtimeJob = viewModelScope.launch {
@@ -157,8 +181,105 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadModels(sessionId: String) {
         val c = client ?: return
+        _state.update { it.copy(modelsLoading = true, modelsError = null) }
         viewModelScope.launch {
-            runCatching { c.listModels(sessionId) }.onSuccess { _state.update { s -> s.copy(modelsJson = it) } }
+            runCatching { c.listModels(sessionId) }
+                .onSuccess { raw ->
+                    _state.update { s -> s.copy(modelsJson = raw, parsedModels = parseModelsPayload(raw), modelsLoading = false) }
+                }
+                .onFailure { e -> _state.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Models unavailable") } }
+        }
+    }
+
+    fun selectModel(sessionId: String, option: ModelOption, effort: String?) {
+        val c = client ?: return
+        _state.update { it.copy(modelsLoading = true, modelsError = null) }
+        viewModelScope.launch {
+            try {
+                val selection = kotlinx.serialization.json.buildJsonObject {
+                    put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId))
+                    option.provider?.let { put("provider", kotlinx.serialization.json.JsonPrimitive(it)) }
+                    put("model", kotlinx.serialization.json.JsonPrimitive(option.id))
+                    effort?.let { put("reasoningEffort", kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
+                c.selectModel(sessionId, selection)
+                loadModels(sessionId)
+            } catch (e: Exception) {
+                _state.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Switch failed") }
+            }
+        }
+    }
+
+    // ---------- presets / slash catalog / file browser ----------
+
+    fun loadPresets() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = presetsStore.load()
+            _state.update { it.copy(presets = list) }
+        }
+    }
+
+    fun savePreset(preset: PromptPreset) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = presetsStore.add(preset)
+            _state.update { it.copy(presets = list) }
+        }
+    }
+
+    fun deletePreset(preset: PromptPreset) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = presetsStore.delete(preset)
+            _state.update { it.copy(presets = list) }
+        }
+    }
+
+    fun loadSlashCatalog(sessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            val statics = listOf("help", "compact", "clear", "model", "plan", "status")
+                .map { SlashSuggestion(command = it, hint = null, source = "command") }
+            val skills = runCatching {
+                val v = c.callRpc("skills.list", kotlinx.serialization.json.buildJsonObject { put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId)) })
+                parseSkillSuggestions(v)
+            }.getOrDefault(emptyList())
+            _state.update { it.copy(slashCatalog = statics + skills) }
+        }
+    }
+
+    private fun parseSkillSuggestions(v: kotlinx.serialization.json.JsonElement): List<SlashSuggestion> {
+        val obj = v as? JsonObject ?: return emptyList()
+        val arr = (obj["skills"] ?: obj["items"] ?: obj["value"]) as? kotlinx.serialization.json.JsonArray
+            ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+            val hint = (o["description"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            SlashSuggestion(command = name, hint = hint, source = "skill")
+        }
+    }
+
+    fun openBrowser() {
+        val session = _state.value.sessions.firstOrNull { it.sessionId == _state.value.currentSessionId }
+        _state.update { it.copy(browserOpen = true) }
+        loadBrowser(session?.cwd)
+    }
+
+    fun closeBrowser() { _state.update { it.copy(browserOpen = false, browserError = null) } }
+
+    fun loadBrowser(path: String?) {
+        val c = client ?: return
+        _state.update { it.copy(browserLoading = true, browserError = null) }
+        viewModelScope.launch {
+            runCatching { c.fsList(path) }
+                .onSuccess { res ->
+                    _state.update { s ->
+                        s.copy(
+                            browserLoading = false, browserPath = res.path,
+                            browserEntries = res.entries.map { FsEntry(it.name, it.path, it.isDir, it.sizeBytes) },
+                        )
+                    }
+                }
+                .onFailure { e -> _state.update { it.copy(browserLoading = false, browserError = e.message ?: "List failed") } }
         }
     }
 
@@ -174,9 +295,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 events = emptyList(), loadingHistory = true, liveReasoning = emptyList(),
                 pendingQuestions = it.pendingQuestions.filterValues { q -> q.sessionId == sessionId },
                 pendingApprovals = it.pendingApprovals.filterValues { a -> a.sessionId == sessionId },
-                chatError = null, modelsJson = null,
+                chatError = null, modelsJson = null, parsedModels = null, modelsError = null,
+                projections = it.sessions.firstOrNull { s -> s.sessionId == sessionId }?.projections,
+                browserOpen = false,
             )
         }
+        loadPresets()
+        loadSlashCatalog(sessionId)
         viewModelScope.launch {
             try {
                 val page = c.history(sessionId, maxMessages = 60)
@@ -185,6 +310,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         events = page.events.sortedBy { it.seq },
                         hasMoreHistory = page.hasMore,
                         liveReasoning = page.partialReasoning,
+                        projections = page.projections ?: s.projections,
                         loadingHistory = false,
                     )
                 }
@@ -331,7 +457,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(pendingQuestions = s.pendingQuestions.filterKeys { it != frame.questionRpcId })
             }
             is RealtimeFrame.HostChanged -> refreshSessions()
-            is RealtimeFrame.Other -> Unit
+            is RealtimeFrame.Other -> {
+                // Live projection updates for the open session: {type:"session/projection", sessionId, key, value}
+                val p = frame.payload
+                val sid = (p["sessionId"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val key = (p["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val value = p["value"]
+                if (frame.type == "session/projection" && sid == _state.value.currentSessionId && key != null && value != null) {
+                    _state.update { s ->
+                        val merged = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
+                        s.projections?.forEach { (k, v) -> merged[k] = v }
+                        merged[key] = value
+                        s.copy(projections = JsonObject(merged))
+                    }
+                }
+            }
         }
     }
 

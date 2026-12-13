@@ -68,7 +68,7 @@ class GatewayException(
  *
  * [baseUrl] is stored verbatim except trailing slashes are trimmed.
  */
-class GatewayClient(baseUrl: String, private val token: String, private val clientId: String) {
+class GatewayClient(baseUrl: String, private val token: String, private val clientId: String) : GatewayApi {
   private val base: String = normalizedBase(baseUrl)
 
   private val json = Json {
@@ -96,7 +96,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * gateways without a service field are accepted, matching the web client);
    * non-2xx also throws.
    */
-  suspend fun health(): HealthInfo {
+  override suspend fun health(): HealthInfo {
     val (status, body) = httpGet("$base/health?probe=fresh", timeoutMs = 10_000)
     val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
       ?: throw GatewayException(code = "bad-health-response", httpStatus = status, message = "Invalid health response")
@@ -120,7 +120,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * True only when the gateway confirms {ok:true} (or returns an events
    * page). Never throws; transport/auth failures return false.
    */
-  suspend fun authProbe(): Boolean = try {
+  override suspend fun authProbe(): Boolean = try {
     val (status, body) = httpGet("$base/api/events.poll?kind=host&wait=0&check=1", timeoutMs = 8_000)
     if (status !in 200..299) false
     else {
@@ -136,13 +136,13 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
 
   // -- sessions ---------------------------------------------------------------
 
-  suspend fun listSessions(): List<SessionSummary> {
+  override suspend fun listSessions(): List<SessionSummary> {
     val value = rpc("session.list", JsonObject(emptyMap()))
     val items = (value as? JsonObject)?.get("items") as? JsonArray ?: return emptyList()
     return items.mapNotNull { (it as? JsonObject)?.let(::parseSessionSummary) }
   }
 
-  suspend fun listWorkspaces(): List<Workspace> {
+  override suspend fun listWorkspaces(): List<Workspace> {
     val value = rpc("workspace.list", JsonObject(emptyMap()))
     val obj = value as? JsonObject ?: return emptyList()
     val items = (obj["items"] ?: obj["workspaces"]) as? JsonArray ?: return emptyList()
@@ -153,7 +153,30 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     }
   }
 
-  suspend fun history(sessionId: String, maxMessages: Int = 60, beforeSeq: Long? = null): HistoryPage {
+  /**
+   * GET /fs/list (path omitted for the first root). The gateway answers
+   * errors as JSON {error} with 400/403/404 — surfaced as [GatewayException]
+   * with the server error string as code/message and the HTTP status attached.
+   */
+  override suspend fun fsList(path: String?): FsListResult {
+    val url = if (path.isNullOrBlank()) "$base/fs/list" else "$base/fs/list?path=${enc(path)}"
+    val (status, body) = httpGet(url, timeoutMs = 30_000)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    if (status !in 200..299) {
+      val serverError = obj?.str("error")
+      throw GatewayException(
+        code = serverError,
+        httpStatus = status,
+        message = serverError ?: "fs/list failed: HTTP $status",
+      )
+    }
+    if (obj == null) {
+      throw GatewayException(code = "bad-fs-response", httpStatus = status, message = "Invalid /fs/list response")
+    }
+    return parseFsListResult(obj)
+  }
+
+  override suspend fun history(sessionId: String, maxMessages: Int, beforeSeq: Long?): HistoryPage {
     val payload = buildJsonObject {
       put("sessionId", sessionId)
       put("maxMessages", maxMessages)
@@ -165,6 +188,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
       events = events,
       hasMore = value.bool("hasMore") ?: false,
       partialReasoning = parseReasoningBlocks(value["partialReasoning"]),
+      projections = projectionsValuesOf(value["projections"]),
     )
   }
 
@@ -173,7 +197,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * Image blocks carry inline base64; file blocks reference a [uploadChatFile]
    * receipt.
    */
-  suspend fun prompt(sessionId: String, content: List<ContentBlock>, mode: String = "queue") {
+  override suspend fun prompt(sessionId: String, content: List<ContentBlock>, mode: String) {
     val payload = buildJsonObject {
       put("sessionId", sessionId)
       put("mode", mode)
@@ -206,7 +230,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * command-status for completion); executed:false is reported as a
    * [GatewayException] so the caller can fall back to local handling.
    */
-  suspend fun sendCommand(sessionId: String, text: String) {
+  override suspend fun sendCommand(sessionId: String, text: String) {
     val body = buildJsonObject {
       put("sessionId", sessionId)
       put("line", text.trim())
@@ -228,7 +252,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   }
 
   /** Creates a session by workspaceId (preferred) or raw cwd. Returns sessionId. */
-  suspend fun createSession(workspaceId: String? = null, cwd: String? = null): String {
+  override suspend fun createSession(workspaceId: String?, cwd: String?): String {
     val payload = buildJsonObject {
       if (workspaceId != null) put("workspaceId", workspaceId)
       else if (cwd != null) put("cwd", cwd)
@@ -239,24 +263,24 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
       ?: throw GatewayException(code = "bad-create-response", message = "session.create response has no sessionId")
   }
 
-  suspend fun cancelSession(sessionId: String) {
+  override suspend fun cancelSession(sessionId: String) {
     rpc("session.cancel", buildJsonObject { put("sessionId", sessionId) })
   }
 
-  suspend fun renameSession(sessionId: String, title: String) {
+  override suspend fun renameSession(sessionId: String, title: String) {
     rpc("session.rename", buildJsonObject {
       put("sessionId", sessionId); put("title", title)
     })
   }
 
   /** Raw passthrough of the session.models value; the UI parses providers/models/efforts. */
-  suspend fun listModels(sessionId: String): JsonObject {
+  override suspend fun listModels(sessionId: String): JsonObject {
     val value = rpc("session.models", buildJsonObject { put("sessionId", sessionId) })
     return value as? JsonObject ?: JsonObject(emptyMap())
   }
 
   /** [selection] is passed through verbatim (provider/model/reasoningEffort/...); sessionId wins. */
-  suspend fun selectModel(sessionId: String, selection: JsonObject) {
+  override suspend fun selectModel(sessionId: String, selection: JsonObject) {
     val payload = buildJsonObject {
       for ((k, v) in selection) put(k, v)
       put("sessionId", sessionId)
@@ -265,7 +289,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   }
 
   /** Generic RPC passthrough returning the raw `value` element (for additive/data-driven calls). */
-  suspend fun callRpc(method: String, payload: JsonObject): JsonElement = rpc(method, payload)
+  override suspend fun callRpc(method: String, payload: JsonObject): JsonElement = rpc(method, payload)
 
   // -- responses (approval / question) ---------------------------------------
 
@@ -274,7 +298,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * Outcome wire values: "allowed-once" / "rejected". Returns the server's
    * `accepted` flag; transport/HTTP failures throw [GatewayException].
    */
-  suspend fun respondApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean): Boolean =
+  override suspend fun respondApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean): Boolean =
     respond(rpcId, buildJsonObject {
       put("sessionId", sessionId)
       put("approvalId", approvalId)
@@ -282,7 +306,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     })
 
   /** Answers a question/requested frame. [rpcId] is the FRAME rpcId. */
-  suspend fun respondQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>): Boolean =
+  override suspend fun respondQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>): Boolean =
     respond(rpcId, buildJsonObject {
       put("sessionId", sessionId)
       put("answer", buildJsonObject {
@@ -327,7 +351,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * {ok:true, value:{receiptId, file:{bytes}}} and is validated before return.
    * [open] is invoked once; the stream is read sequentially and closed.
    */
-  suspend fun uploadChatFile(
+  override suspend fun uploadChatFile(
     sessionId: String,
     fileName: String,
     sizeBytes: Long,
@@ -407,7 +431,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * The whole [ref] is echoed (the gateway validates it). Returns null on
    * any failure (including malformed attachment ids) — never throws.
    */
-  suspend fun attachmentBase64(sessionId: String, ref: AttachmentRef): String? {
+  override suspend fun attachmentBase64(sessionId: String, ref: AttachmentRef): String? {
     if (!ATTACHMENT_ID_REGEX.matches(ref.attachmentId)) return null
     val attachment = buildJsonObject {
       put("attachmentId", ref.attachmentId)
@@ -443,7 +467,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
    * Frames are classified via [classifyFrame]; poll `reset` pages re-deliver
    * baselines — reload authoritative history on reconnect/reset if needed.
    */
-  fun realtimeEvents(): Flow<RealtimeFrame> = callbackFlow {
+  override fun realtimeEvents(): Flow<RealtimeFrame> = callbackFlow {
     val emitFrame: (RawFrame) -> Unit = { raw -> trySend(classifyFrame(raw.rpcId, raw.payload)) }
 
     suspend fun runChannel(kind: String, emit: (RawFrame) -> Unit) {

@@ -29,6 +29,19 @@ fallback `/api/events.poll`), so no gateway changes are required.
   (allow-once / reject) cards answered via `/api/respond`
 - Session actions: new session (workspace picker), rename, cancel turn, models view
 
+## Implementation principles
+
+- **Features come from everywhere, code is ours.** Functionality is taken
+  from DSH Remote (web, desktop and the old Android app) and — in later
+  phases — from the best other agent-harness clients, but everything is
+  re-implemented from scratch in idiomatic Kotlin/Jetpack Compose, never
+  transliterated from the original JavaScript/Java. Only the gateway wire
+  protocol stays compatible.
+- **Better than the original, measurably:** every ported feature must beat
+  its reference on frame time, battery/radio wakeups, or UX clarity — or
+  justify why it cannot. See `docs/FULL-PARITY.md` (per-feature "our way"
+  notes) and `docs/SPEC-MVP1.md`.
+
 ## Performance notes (why native)
 
 The WebView client spent its time re-rendering the whole history per streaming

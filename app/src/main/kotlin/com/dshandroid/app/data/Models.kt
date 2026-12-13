@@ -44,7 +44,10 @@ data class HealthInfo(
 
 /**
  * One row of session.list. [title] comes ONLY from projections.values.title
- * (there is no top-level title on the wire). [parentSessionId] is a trailing
+ * (there is no top-level title on the wire). [projections] retains the whole
+ * projections.values object (goal/todos/plan/contextPressure/tokenUsage/...)
+ * so the UI can read typed accessors ([goalText], [todos], ...) without a
+ * refetch; null when the host sent none. [parentSessionId] is a trailing
  * defaulted extension field (subagent parentage), absent in the pinned shape.
  */
 data class SessionSummary(
@@ -58,15 +61,20 @@ data class SessionSummary(
   val createdAt: Long,
   val updatedAt: Long,
   val parentSessionId: String? = null,
+  val projections: JsonObject? = null,
 )
 
 data class Workspace(val workspaceId: String, val path: String)
 
-/** session.history value, reduced to what the phone UI renders. */
+/**
+ * session.history value. [projections] is the retained projections.values
+ * object from the response (see [SessionSummary.projections]); null when absent.
+ */
 data class HistoryPage(
   val events: List<ChatEvent>,
   val hasMore: Boolean,
   val partialReasoning: List<ReasoningBlock>,
+  val projections: JsonObject? = null,
 )
 
 /** One durable event: {seq,type,time,data}. Never throws while parsing. */
@@ -227,6 +235,26 @@ internal fun JsonElement?.stringify(): String = when (this) {
   else -> toString()
 }
 
+/**
+ * Best-effort plain text from a tool-result payload element. Unwraps message
+ * envelopes ({message:{content:[...]}}) and joins content-block arrays
+ * ({type:text|tool-result, text|content}) in order; falls back to compact
+ * JSON for opaque payloads. Never throws.
+ */
+internal fun JsonElement?.extractResultText(): String = when (this) {
+  null, is kotlinx.serialization.json.JsonNull -> ""
+  is JsonPrimitive -> if (isString) content else toString()
+  is kotlinx.serialization.json.JsonArray ->
+    mapNotNull { it.extractResultText().takeIf { s -> s.isNotEmpty() } }.joinToString("")
+  is JsonObject -> {
+    val fromMessage = obj("message")?.get("content")?.extractResultText()
+    val fromContent = get("content")?.extractResultText()
+    val fromResult = get("result")?.extractResultText()
+    listOfNotNull(fromMessage, fromContent, str("text"), fromResult)
+      .firstOrNull { it.isNotBlank() } ?: toString()
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Time parsing: epoch millis number, epoch string, or ISO-8601 string.
 // ---------------------------------------------------------------------------
@@ -261,8 +289,8 @@ private fun parseIso8601ToEpochMs(s: String): Long? {
 /** Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm). */
 private fun daysFromCivil(y0: Int, m: Int, d: Int): Long {
   val y = if (m <= 2) y0 - 1 else y0
-  val era = Math.floorDiv(y, 400).toLong()
-  val yoe = (y - era * 400).toLong()
+  val era: Long = Math.floorDiv(y.toLong(), 400L)
+  val yoe = y - era * 400L
   val mp = ((m + 9) % 12).toLong()
   val doy = (153L * mp + 2L) / 5L + d - 1L
   val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
@@ -273,10 +301,22 @@ private fun daysFromCivil(y0: Int, m: Int, d: Int): Long {
 // Entity parsing (pure, unit-testable)
 // ---------------------------------------------------------------------------
 
+/**
+ * Normalizes a wire projections element to its values object: unwraps
+ * {values:{...}} when present, accepts a bare values map directly, and
+ * returns null for anything else. Used for both session.list rows and
+ * session.history responses so retained projections have one shape.
+ */
+fun projectionsValuesOf(el: JsonElement?): JsonObject? {
+  val o = el as? JsonObject ?: return null
+  return o.obj("values") ?: o
+}
+
 /** Parses one session.list item; null when it has no usable session id. */
 fun parseSessionSummary(item: JsonObject): SessionSummary? {
   val sessionId = item.str("sessionId") ?: item.str("id") ?: return null
-  val titleEl = item.obj("projections")?.obj("values")?.get("title")
+  val values = projectionsValuesOf(item["projections"])
+  val titleEl = values?.get("title")
   val title = when (titleEl) {
     is JsonPrimitive -> titleEl.contentOrNull ?: ""
     is JsonObject -> titleEl.str("text") ?: titleEl.str("title") ?: ""
@@ -293,6 +333,7 @@ fun parseSessionSummary(item: JsonObject): SessionSummary? {
     createdAt = parseTimeToEpochMs(item["createdAt"]),
     updatedAt = parseTimeToEpochMs(item["updatedAt"]),
     parentSessionId = item.str("parentSessionId"),
+    projections = values,
   )
 }
 
@@ -342,6 +383,166 @@ fun parseAttachmentRef(el: JsonElement?): AttachmentRef? {
 }
 
 // ---------------------------------------------------------------------------
+// /fs/list parsing (gateway-shaped, defensive; server order preserved)
+// ---------------------------------------------------------------------------
+
+/** One entry of a /fs/list response. [sizeBytes] is 0 for directories as sent. */
+data class FsEntryData(
+  val name: String,
+  val path: String,
+  val isDir: Boolean,
+  val sizeBytes: Long?,
+)
+
+/** Successful /fs/list value, reduced to what the phone file browser renders. */
+data class FsListResult(val path: String, val entries: List<FsEntryData>)
+
+/**
+ * Parses a /fs/list success body {path, entries:[{name,path,type,size,mtimeMs}], ...}.
+ * Entries without a usable name/path are skipped; dir entries are identified by
+ * type=="dir" (an isDir boolean field is also honored). Server entry order
+ * (directories first) is preserved — the client never re-sorts.
+ */
+fun parseFsListResult(obj: JsonObject): FsListResult {
+  val entries = (obj["entries"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+    val e = el as? JsonObject ?: return@mapNotNull null
+    val path = e.str("path") ?: ""
+    val name = e.str("name") ?: path.replace('\\', '/').trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+      ?: return@mapNotNull null
+    FsEntryData(
+      name = name,
+      path = path,
+      isDir = e.str("type") == "dir" || e.bool("isDir") == true,
+      sizeBytes = e.lng("size") ?: e.lng("sizeBytes") ?: e.lng("bytes"),
+    )
+  } ?: emptyList()
+  return FsListResult(path = obj.str("path") ?: "", entries = entries)
+}
+
+// ---------------------------------------------------------------------------
+// Projections accessors (values-object receivers; absent/malformed -> null/empty)
+// ---------------------------------------------------------------------------
+
+data class TodoItem(val text: String, val done: Boolean)
+
+/** Retained projections.values of a session summary (same object as [SessionSummary.projections]). */
+fun SessionSummary.projectionsValues(): JsonObject? = projections
+
+private fun JsonObject?.goalObject(): JsonObject? {
+  val g = this?.get("goal") as? JsonObject ?: return null
+  return g.obj("goal") ?: g
+}
+
+/**
+ * Goal objective text from a projections values object. Handles the wire
+ * shapes {goal:{objective,...}}, {goal:{goal:{objective,...}}} and a direct
+ * {goal:"..."} string; field order objective/text/title/goal, best effort.
+ * A bare values object with objective/text (no goal key) is also accepted;
+ * the session title is never mistaken for a goal.
+ */
+fun JsonObject?.goalText(): String? = runCatching {
+  val g = this?.get("goal")
+  val text = when (g) {
+    is JsonObject -> (g.obj("goal") ?: g).let { it.str("objective") ?: it.str("text") ?: it.str("title") ?: it.str("goal") }
+    is JsonPrimitive -> if (g.isString) g.content else null
+    else -> this?.let { it.str("objective") ?: it.str("text") }
+  }
+  text?.takeIf { it.isNotBlank() }
+}.getOrNull()
+
+/** Goal phase (active/paused/blocked/complete/...) from a projections values object. */
+fun JsonObject?.goalPhase(): String? = runCatching {
+  goalObject()?.str("phase") ?: goalObject()?.str("status") ?: this?.str("goalPhase")
+}.getOrNull()
+
+/**
+ * Todo items from a projections values object: {todos:{items:[...]}} or a
+ * bare {todos:[...]} array. Item text from text/content/title; done from
+ * done/completed booleans or status "completed"/"done". Absent -> empty list.
+ */
+fun JsonObject?.todos(): List<TodoItem> = runCatching {
+  val t = this?.get("todos") ?: return emptyList()
+  val items = (t as? kotlinx.serialization.json.JsonArray)
+    ?: (t as? JsonObject)?.get("items") as? kotlinx.serialization.json.JsonArray
+    ?: return emptyList()
+  items.mapNotNull { el ->
+    when (el) {
+      is JsonObject -> {
+        val status = el.str("status")
+        TodoItem(
+          text = el.str("text") ?: el.str("content") ?: el.str("title") ?: "",
+          done = el.bool("done") ?: el.bool("completed") ?: (status == "completed" || status == "done"),
+        )
+      }
+      is JsonPrimitive -> el.contentOrNull?.let { TodoItem(it, false) }
+      else -> null
+    }
+  }
+}.getOrDefault(emptyList())
+
+/** Plan object from a projections values object ({plan:{...}} or {plan:{plan:{...}}}). */
+fun JsonObject?.planJson(): JsonObject? = runCatching {
+  val p = this?.get("plan") as? JsonObject ?: return null
+  p.obj("plan") ?: p
+}.getOrNull()
+
+/**
+ * Context pressure as a 0..1 fraction from a projections values object.
+ * Accepts a bare number (fraction, or percent > 1 which is divided by 100),
+ * an object {ratio|percent|value}, or {pressureTokens, contextWindow}.
+ * Malformed/absent -> null.
+ */
+fun JsonObject?.contextPressure(): Double? = runCatching {
+  fun scaled(v: Double): Double? = when {
+    v.isNaN() || v.isInfinite() || v < 0.0 -> null
+    v > 1.0 -> (v / 100.0).coerceIn(0.0, 1.0)
+    else -> v
+  }
+  fun JsonObject.num(name: String): Double? =
+    (this[name] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.toDoubleOrNull() }
+  when (val el = this?.get("contextPressure")) {
+    is JsonPrimitive -> el.doubleOrNull?.let { scaled(it) } ?: el.content.toDoubleOrNull()?.let { scaled(it) }
+    is JsonObject -> {
+      el.num("ratio")?.let { return scaled(it) }
+      el.num("percent")?.let { return (it / 100.0).coerceIn(0.0, 1.0) }
+      el.num("value")?.let { return scaled(it) }
+      val used = el.num("pressureTokens")
+      val total = el.num("contextWindow")
+      if (used != null && total != null && total > 0) (used / total).coerceIn(0.0, 1.0) else null
+    }
+    else -> null
+  }
+}.getOrNull()
+
+/**
+ * Compact usage summary from tokenUsage/sessionStats numerics in a
+ * projections values object, e.g. "in 12k · out 4.5k · turns 3 · steps 9".
+ * Null when the host provided no figures.
+ */
+fun JsonObject?.tokenUsageText(): String? = runCatching {
+  fun compact(n: Long): String = when {
+    n < 1_000L -> n.toString()
+    n < 1_000_000L -> {
+      val k = n / 1_000.0
+      if (k % 1.0 == 0.0) "${k.toLong()}k" else "${String.format(java.util.Locale.US, "%.1f", k)}k"
+    }
+    else -> {
+      val m = n / 1_000_000.0
+      if (m % 1.0 == 0.0) "${m.toLong()}M" else "${String.format(java.util.Locale.US, "%.1f", m)}M"
+    }
+  }
+  val parts = mutableListOf<String>()
+  val usage = this?.obj("tokenUsage")
+  usage?.lng("inputTokens")?.let { parts += "in ${compact(it)}" }
+  usage?.lng("outputTokens")?.let { parts += "out ${compact(it)}" }
+  usage?.lng("cacheReadTokens")?.let { parts += "cache ${compact(it)}" }
+  val stats = this?.obj("sessionStats")
+  stats?.lng("turns")?.let { parts += "turns $it" }
+  stats?.lng("steps")?.let { parts += "steps $it" }
+  parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}.getOrNull()
+
+// ---------------------------------------------------------------------------
 // ChatEvent interpretation helpers (never throw)
 // ---------------------------------------------------------------------------
 
@@ -375,16 +576,36 @@ fun ChatEvent.toolCall(): ParsedBlock.ToolCall? {
   )
 }
 
-/** tool/result event -> ParsedBlock.ToolResult, else null. */
+/**
+ * tool/result event -> ParsedBlock.ToolResult, else null.
+ *
+ * Result text is extracted from the message envelope when present
+ * (data.message.content blocks of type text/tool-result, joined in order),
+ * falling back to data.result / data.output / data.message. This is the one
+ * correct helper the UI should render from — never hand-read the payload.
+ */
 fun ChatEvent.toolResult(): ParsedBlock.ToolResult? {
   if (type != "tool/result") return null
   val errEl = data["error"]
-  val isError = (errEl != null && errEl !is kotlinx.serialization.json.JsonNull) ||
+  val envelopeBlocks = data.obj("message")?.get("content") as? kotlinx.serialization.json.JsonArray
+  val envelopeError = envelopeBlocks?.any { el ->
+    val b = el as? JsonObject
+    b != null && (b.bool("error") == true || b.bool("ok") == false || b.bool("isError") == true ||
+      (b["error"] != null && b["error"] !is kotlinx.serialization.json.JsonNull))
+  } ?: false
+  val isError = envelopeError ||
+    (errEl != null && errEl !is kotlinx.serialization.json.JsonNull) ||
     data.bool("ok") == false || data.bool("isError") == true
   val callId = data.str("callId") ?: data.obj("message")?.obj("source")?.str("callId")
+  val envelopeText = envelopeBlocks?.extractResultText()?.takeIf { it.isNotBlank() }
+  val resultText = envelopeText
+    ?: data["result"]?.extractResultText()?.takeIf { it.isNotBlank() }
+    ?: data["output"]?.extractResultText()?.takeIf { it.isNotBlank() }
+    ?: data["message"]?.extractResultText()?.takeIf { it.isNotBlank() }
+    ?: data.extractResultText()
   return ParsedBlock.ToolResult(
     callId = callId,
-    resultText = (data["result"] ?: data["output"] ?: data["message"] ?: data).stringify(),
+    resultText = resultText,
     isError = isError,
   )
 }
@@ -446,7 +667,7 @@ private fun parseBlock(b: JsonObject): ParsedBlock? = when (b.str("type")) {
   )
   "tool-result" -> ParsedBlock.ToolResult(
     callId = b.str("callId"),
-    resultText = (b["result"] ?: b["output"] ?: b["content"] ?: b).stringify(),
+    resultText = (b["result"] ?: b["output"] ?: b["content"] ?: b).extractResultText(),
     isError = b.bool("error") == true || b.bool("ok") == false || b.bool("isError") == true,
   )
   else -> {

@@ -138,4 +138,142 @@ class ModelsTest {
     assertEquals(false, isSlashCommandText("/compact", hasAttachments = true))
     assertEquals(false, isSlashCommandText("hello"))
   }
+
+  // -- Batch 1: projections retention + accessors -----------------------------
+
+  @Test fun projections_retainedOnSessionSummary() {
+    val item = obj(
+      """{"sessionId":"s1","projections":{"kind":"sequenced","asOfSeq":3,"values":{"title":"T","goal":{"objective":"ship it","phase":"active"},"todos":{"items":[{"content":"one","status":"completed"},{"content":"two","status":"in_progress"}]},"contextPressure":{"pressureTokens":500,"contextWindow":1000},"tokenUsage":{"inputTokens":12000,"outputTokens":4500},"sessionStats":{"turns":3,"steps":9}}}}"""
+    )
+    val s = parseSessionSummary(item)!!
+    assertEquals("T", s.title)
+    val values = s.projectionsValues()
+    assertEquals("ship it", values.goalText())
+    assertEquals("active", values.goalPhase())
+    assertEquals(listOf(TodoItem("one", true), TodoItem("two", false)), values.todos())
+    assertEquals(0.5, values.contextPressure()!!, 1e-9)
+    assertEquals("in 12k · out 4.5k · turns 3 · steps 9", values.tokenUsageText())
+  }
+
+  @Test fun projections_absentAndMalformedAreNull() {
+    val noProj = parseSessionSummary(obj("""{"sessionId":"s2"}"""))!!
+    assertNull(noProj.projections)
+    assertNull(noProj.projectionsValues().goalText())
+    assertEquals(emptyList<TodoItem>(), noProj.projectionsValues().todos())
+    assertNull(projectionsValuesOf(json.parseToJsonElement("\"nope\"")))
+    assertNull(projectionsValuesOf(json.parseToJsonElement("42")))
+    assertNull(projectionsValuesOf(null))
+    // Direct values map (no wrapper) is accepted as-is.
+    assertEquals("active", projectionsValuesOf(obj("""{"goalPhase":"active"}""")).goalPhase())
+  }
+
+  @Test fun accessors_nullReceiverNeverThrows() {
+    val none: JsonObject? = null
+    assertNull(none.goalText())
+    assertNull(none.goalPhase())
+    assertEquals(emptyList<TodoItem>(), none.todos())
+    assertNull(none.planJson())
+    assertNull(none.contextPressure())
+    assertNull(none.tokenUsageText())
+  }
+
+  @Test fun accessors_goalWrappedDirectAndAbsent() {
+    assertEquals("obj", obj("""{"goal":{"goal":{"objective":"obj","phase":"paused"}}}""").goalText())
+    assertEquals("paused", obj("""{"goal":{"goal":{"objective":"obj","phase":"paused"}}}""").goalPhase())
+    assertEquals("direct string", obj("""{"goal":"direct string"}""").goalText())
+    assertEquals("t", obj("""{"goal":{"text":"t"}}""").goalText())
+    // Session title must never be mistaken for a goal.
+    assertNull(obj("""{"title":"My session"}""").goalText())
+    assertNull(obj("""{"goal":{"phase":"active"}}""").goalText())
+    assertNull(obj("""{"goal":42}""").goalText())
+    assertNull(obj("""{}""").goalPhase())
+  }
+
+  @Test fun accessors_todosShapes() {
+    assertEquals(
+      listOf(TodoItem("a", true), TodoItem("b", false), TodoItem("c", true)),
+      obj("""{"todos":[{"text":"a","done":true},{"title":"b"},{"content":"c","status":"done"}]}""").todos(),
+    )
+    assertEquals(emptyList<TodoItem>(), obj("""{"todos":{"items":[]}}""").todos())
+    assertEquals(emptyList<TodoItem>(), obj("""{"todos":"broken"}""").todos())
+    assertEquals(emptyList<TodoItem>(), obj("""{}""").todos())
+  }
+
+  @Test fun accessors_planAndPressureVariants() {
+    assertTrue(obj("""{"plan":{"steps":[1,2]}}""").planJson()?.get("steps") is kotlinx.serialization.json.JsonArray)
+    assertNull(obj("""{}""").planJson())
+    assertNull(obj("""{"plan":"nope"}""").planJson())
+
+    assertEquals(0.42, obj("""{"contextPressure":0.42}""").contextPressure()!!, 1e-9)
+    assertEquals(0.73, obj("""{"contextPressure":73}""").contextPressure()!!, 1e-9)
+    assertEquals(0.25, obj("""{"contextPressure":{"ratio":0.25}}""").contextPressure()!!, 1e-9)
+    assertEquals(0.8, obj("""{"contextPressure":{"percent":80}}""").contextPressure()!!, 1e-9)
+    assertEquals(0.5, obj("""{"contextPressure":{"value":50}}""").contextPressure()!!, 1e-9)
+    assertNull(obj("""{"contextPressure":{"pressureTokens":5}}""").contextPressure())
+    assertNull(obj("""{"contextPressure":"high"}""").contextPressure())
+    assertNull(obj("""{}""").contextPressure())
+  }
+
+  @Test fun tokenUsageText_absentIsNull() {
+    assertNull(obj("""{}""").tokenUsageText())
+    assertNull(obj("""{"tokenUsage":{"other":1}}""").tokenUsageText())
+    assertEquals("in 900", obj("""{"tokenUsage":{"inputTokens":900}}""").tokenUsageText())
+  }
+
+  @Test fun toolResult_messageEnvelopeBlocks() {
+    val ev = parseChatEvent(
+      obj("""{"seq":5,"type":"tool/result","time":0,"data":{"callId":"c1","message":{"source":{"callId":"c1"},"content":[{"type":"tool-result","text":"line one"},{"type":"text","text":" line two"}]}}}""")
+    )!!
+    val r = ev.toolResult()!!
+    assertEquals("c1", r.callId)
+    assertEquals("line one line two", r.resultText)
+    assertEquals(false, r.isError)
+  }
+
+  @Test fun toolResult_envelopeErrorAndContentArrayFallback() {
+    val ev = parseChatEvent(
+      obj("""{"seq":6,"type":"tool/result","time":0,"data":{"message":{"content":[{"type":"tool-result","content":[{"type":"text","text":"part1"},{"type":"text","text":"part2"}],"error":true}]}}}""")
+    )!!
+    val r = ev.toolResult()!!
+    assertEquals("part1part2", r.resultText)
+    assertTrue(r.isError)
+  }
+
+  @Test fun toolResult_plainResultStillWorks() {
+    val ev = parseChatEvent(obj("""{"seq":7,"type":"tool/result","time":0,"data":{"result":"plain","ok":true}}"""))!!
+    assertEquals("plain", ev.toolResult()!!.resultText)
+    assertEquals(false, ev.toolResult()!!.isError)
+  }
+
+  // -- Batch 2: /fs/list parsing ------------------------------------------------
+
+  @Test fun parseFsList_exactGatewayShape() {
+    val result = parseFsListResult(
+      obj(
+        """{"path":"/home/user/proj","entries":[{"name":"src","path":"/home/user/proj/src","type":"dir","size":0,"mtimeMs":1700000000000},{"name":"main.kt","path":"/home/user/proj/main.kt","type":"file","size":1234,"mtimeMs":1700000001000},{"name":"README.md","path":"/home/user/proj/README.md","type":"file","size":55,"mtimeMs":1700000002000}],"roots":[{"path":"/home/user"}],"platform":"linux","separator":"/"}"""
+      )
+    )
+    assertEquals("/home/user/proj", result.path)
+    assertEquals(3, result.entries.size)
+    // Server order (dirs first) preserved verbatim.
+    assertEquals(FsEntryData("src", "/home/user/proj/src", true, 0L), result.entries[0])
+    assertEquals(FsEntryData("main.kt", "/home/user/proj/main.kt", false, 1234L), result.entries[1])
+    assertEquals(55L, result.entries[2].sizeBytes)
+  }
+
+  @Test fun parseFsList_defensiveVariants() {
+    val result = parseFsListResult(
+      obj(
+        """{"entries":[{"path":"/x/y.txt","type":"file","sizeBytes":9},"garbage",{"name":"nope"},{"path":"/x/dir2","isDir":true,"bytes":7}]}"""
+      )
+    )
+    assertEquals("", result.path)
+    // "garbage" skipped; name-less entry derives name from path; isDir honored.
+    assertEquals(3, result.entries.size)
+    assertEquals(FsEntryData("y.txt", "/x/y.txt", false, 9L), result.entries[0])
+    assertEquals(FsEntryData("nope", "", false, null), result.entries[1])
+    assertEquals(FsEntryData("dir2", "/x/dir2", true, 7L), result.entries[2])
+    assertEquals(0, parseFsListResult(obj("""{"path":"/x"}""")).entries.size)
+    assertEquals(0, parseFsListResult(obj("""{}""")).entries.size)
+  }
 }

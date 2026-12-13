@@ -55,10 +55,18 @@ import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.ParsedBlock
 import com.dshandroid.app.data.QuestionAnswer
+import com.dshandroid.app.data.contextPressure
+import com.dshandroid.app.data.goalPhase
+import com.dshandroid.app.data.goalText
 import com.dshandroid.app.data.parseMessage
+import com.dshandroid.app.data.planJson
+import com.dshandroid.app.data.todos
+import com.dshandroid.app.data.toolCall
+import com.dshandroid.app.data.toolResult
 import com.dshandroid.app.ui.AppUiState
 import com.dshandroid.app.ui.AppViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -69,6 +77,20 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
+    var planOpen by remember { mutableStateOf(false) }
+    var presetsManageOpen by remember { mutableStateOf(false) }
+    var composerText by remember(sessionId) { mutableStateOf("") }
+    // Awareness data derived once per projections change (cheap; projections are small).
+    val goalText = remember(state.projections) { state.projections.goalText() }
+    val goalPhase = remember(state.projections) { state.projections.goalPhase() }
+    val uiTodos = remember(state.projections) { state.projections.todos().map { TodoItemUi(it.text, it.done) } }
+    val ctxPressure = remember(state.projections) { state.projections.contextPressure() }
+    val planObj = remember(state.projections) { state.projections.planJson() }
+    val planSteps = remember(planObj) { extractPlanSteps(planObj) }
+    val planTitle = remember(planObj) { extractPlanTitle(planObj) }
+    val planBody = remember(planObj) {
+        planObj?.let { kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), it) } ?: ""
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -122,7 +144,28 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                     }
                 }
             }
-            Composer(state = state, onSend = { text, attachments -> vm.send(sessionId, text, attachments) }, vm = vm, sessionId = sessionId)
+            GoalPlanCards(
+                goalText = goalText, goalPhase = goalPhase, todos = uiTodos,
+                planTitle = planTitle, planSteps = planSteps, contextPressure = ctxPressure,
+                onOpenPlan = { planOpen = true },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+            PresetChips(
+                presets = state.presets,
+                onPick = { body -> composerText = if (composerText.isBlank()) body else composerText.trimEnd() + "\n" + body },
+                onManage = { presetsManageOpen = true },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            SlashSuggestionRow(
+                suggestions = filterSuggestions(state.slashCatalog, composerText),
+                onPick = { composerText = "/" + it.command + " " },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Composer(
+                state = state, text = composerText, onTextChange = { composerText = it },
+                onSend = { text, attachments -> vm.send(sessionId, text, attachments) },
+                vm = vm, sessionId = sessionId, onOpenBrowser = { vm.openBrowser() },
+            )
         }
     }
 
@@ -137,14 +180,61 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         )
     }
     if (modelsOpen) {
-        AlertDialog(
-            onDismissRequest = { modelsOpen = false },
-            title = { Text("Models") },
-            text = { Text(state.modelsJson?.toString()?.take(4000) ?: "Loading…") },
-            confirmButton = { TextButton(onClick = { modelsOpen = false }) { Text("Close") } },
+        ModelPickerSheet(
+            parsed = state.parsedModels ?: ParsedModels(emptyList(), null, emptyList(), null),
+            loading = state.modelsLoading,
+            error = state.modelsError,
+            onSelect = { option, effort -> vm.selectModel(sessionId, option, effort); modelsOpen = false },
+            onDismiss = { modelsOpen = false },
+        )
+    }
+    if (planOpen) {
+        PlanReviewSheet(title = planTitle, bodyText = planBody, onDismiss = { planOpen = false })
+    }
+    if (presetsManageOpen) {
+        PresetEditorDialog(
+            existing = null,
+            onSave = { preset -> vm.savePreset(preset); presetsManageOpen = false },
+            onDelete = { preset -> vm.deletePreset(preset); presetsManageOpen = false },
+            onDismiss = { presetsManageOpen = false },
+        )
+    }
+    if (state.browserOpen) {
+        FileBrowserLite(
+            entries = state.browserEntries,
+            currentPath = state.browserPath,
+            loading = state.browserLoading,
+            error = state.browserError,
+            onOpenDir = { vm.loadBrowser(it.path) },
+            onPickFile = { entry ->
+                composerText = if (composerText.isBlank()) entry.path else composerText.trimEnd() + "\n" + entry.path
+                vm.closeBrowser()
+            },
+            onNavigateUp = {
+                val parent = state.browserPath.trimEnd('/', '\\').substringBeforeLast('/', "").ifBlank { "/" }
+                vm.loadBrowser(parent)
+            },
+            onClose = { vm.closeBrowser() },
         )
     }
 }
+
+private fun extractPlanSteps(plan: kotlinx.serialization.json.JsonObject?): List<String> {
+    val arr = plan?.get("steps") as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+    return arr.mapNotNull { el ->
+        when (el) {
+            is kotlinx.serialization.json.JsonPrimitive -> el.contentOrNull
+            is kotlinx.serialization.json.JsonObject ->
+                (el["text"] ?: el["title"] ?: el["content"] ?: el["name"])?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+    }
+}
+
+private fun extractPlanTitle(plan: kotlinx.serialization.json.JsonObject?): String? =
+    listOf("title", "objective", "name", "goal").firstNotNullOfOrNull { key ->
+        (plan?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
 
 @Composable
 private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String) {
@@ -184,12 +274,12 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
             }
         }
         "tool/call" -> {
-            val tc = remember(event.seq) { event.runCatching { parseToolCall(this) }.getOrNull() }
-            ToolLine(name = tc?.first ?: "tool", body = tc?.second ?: "", isError = false)
+            val tc = remember(event.seq) { event.toolCall() }
+            ToolLine(name = tc?.name?.takeIf { it.isNotBlank() } ?: "tool", body = tc?.argumentsJson ?: "", isError = false)
         }
         "tool/result" -> {
-            val tr = remember(event.seq) { event.runCatching { parseToolResult(this) }.getOrNull() }
-            ToolLine(name = "result", body = tr?.first ?: "", isError = tr?.second ?: false)
+            val tr = remember(event.seq) { event.toolResult() }
+            ToolLine(name = "result", body = tr?.resultText ?: "", isError = tr?.isError ?: false)
         }
         "turn/end" -> {
             val reason = event.data["reason"]?.toString()?.trim('"') ?: ""
@@ -326,8 +416,15 @@ private fun QuestionCard(q: com.dshandroid.app.data.RealtimeFrame.QuestionReques
 }
 
 @Composable
-private fun Composer(state: AppUiState, vm: AppViewModel, sessionId: String, onSend: (String, List<ContentBlock>) -> Unit) {
-    var text by remember(sessionId) { mutableStateOf("") }
+private fun Composer(
+    state: AppUiState,
+    text: String,
+    onTextChange: (String) -> Unit,
+    vm: AppViewModel,
+    sessionId: String,
+    onOpenBrowser: () -> Unit,
+    onSend: (String, List<ContentBlock>) -> Unit,
+) {
     var attachments by remember(sessionId) { mutableStateOf<List<ContentBlock>>(emptyList()) }
     var preparing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -356,15 +453,16 @@ private fun Composer(state: AppUiState, vm: AppViewModel, sessionId: String, onS
         }
         Row(verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = { launcher.launch("*/*") }) { Text("＋") }
+            IconButton(onClick = onOpenBrowser) { Text("📁") }
             OutlinedTextField(
-                value = text, onValueChange = { text = it },
+                value = text, onValueChange = onTextChange,
                 placeholder = { Text("Message DSH…  (/ for commands)") },
                 modifier = Modifier.weight(1f), maxLines = 6,
             )
             Button(
                 onClick = {
                     val t = text; val a = attachments
-                    if (t.isNotBlank() || a.isNotEmpty()) { onSend(t, a); text = ""; attachments = emptyList() }
+                    if (t.isNotBlank() || a.isNotEmpty()) { onSend(t, a); onTextChange(""); attachments = emptyList() }
                 },
                 enabled = !state.sending && !preparing,
                 modifier = Modifier.padding(start = 8.dp),
