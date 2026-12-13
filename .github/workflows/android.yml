@@ -18,7 +18,8 @@ jobs:
       # just add the components this project compiles against.
       - name: Install SDK components
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          SDKMANAGER="${ANDROID_HOME:-$HOME/Android/Sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
       - name: Unit tests + debug APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
