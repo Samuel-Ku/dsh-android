@@ -204,3 +204,17 @@ Team mode **вимкнений за замовчуванням** для нови
   team_task_* інструменти та team policy.
 - `docs/tool-catalog.md` (секції `team_task_create/get/list/update`) —
   точні схеми інструментів.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for this repo (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Standard five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
