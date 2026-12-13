@@ -16,6 +16,26 @@ dotted RPC protocol (`/api/session.list`, `/api/session.history`,
 `/api/session.prompt`, `/api/respond`, `/api/events.mux|host`, long-poll
 fallback `/api/events.poll`), so no gateway changes are required.
 
+## Status (v1.1.0)
+
+Shipped and live-verified against a real gateway on a physical phone:
+connect/onboarding, QR + Wi-Fi discovery with ECDH pairing, multi-profile
+gateways with probe/auto-select, sessions (search, pin/archive, presets),
+streaming chat with reasoning/tool rows/cost meter, model+effort picker,
+goal/todos/plan/context cards, questions & approvals (in-app + background
+notifications with Allow/Reject actions), file attach/inbox/browser,
+turn-diff viewer, skills center, announcements with poll forms,
+host schedules (full CRUD + delivery history), offline cache + outbox,
+operations receipts, peak reminders, E2EE relay profiles (persistent
+pinned-TLS transport), diagnostics with shareable report, voice input,
+screenshot markup, EN + UK main-surface strings. 170 unit tests.
+
+Deliberate boundaries: gateway **admin write actions stay desktop-side**
+(phone is read/probe + chat operations only, by security design);
+announcement version gating matches the host rules; GenUI `echart` raw
+option objects fall back to a safe text rendering; full i18n of every
+sheet string is a long-tail follow-up (EN default, UK main surfaces).
+
 ## MVP features
 
 - Connect screen: gateway URL + token, health + auth probe before saving
