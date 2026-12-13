@@ -15,6 +15,13 @@ Status legend: **done** (shipped in Android MVP), **partial** (data layer ready 
 lead UI landing in parallel — see Batch 2), **missing**. Batch numbers refer to the
 batch plan at the end. Line counts are reference-repo lines.
 
+> **Status snapshot (after Batch 7b, commit `901d80a`):** Batches 1, 2, 2b, 3a, 3b, 3c,
+> 4, 5a, 5b, 6, 7a and 7b are shipped — per-row statuses below predate them and are kept
+> as the historical inventory. Known remaining gaps: admin page (admin-lite only via
+> diagnostics), full i18n coverage (EN + UK connect-screen base), host schedule UI,
+> announcement forms, GenUI blocks, screenshot markup (Phase 2 steal #9), always-allow
+> from notification (steal #1 extension). 139 unit tests green.
+
 ## 1. Every `public/*.js` module (62 files)
 
 | Module (lines) | Feature | Android | Gateway API | Batch | Our way (better) |
