@@ -503,6 +503,124 @@ fun extractForkedSessionId(value: JsonElement?): String? {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 3b: workspace meta, turn changes, file inbox
+// ---------------------------------------------------------------------------
+
+/** Pinned/archived session id sets from workspace.list. */
+data class WorkspaceMeta(val pinned: Set<String>, val archived: Set<String>)
+
+private fun JsonObject?.idSet(vararg keys: String): Set<String> {
+  for (k in keys) {
+    val arr = this?.get(k) as? kotlinx.serialization.json.JsonArray ?: continue
+    return arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+      .filter { it.isNotBlank() }.toSet()
+  }
+  return emptySet()
+}
+
+/** Defensive parse of workspace.list meta fields (pinnedSessionIds/archivedSessionIds). */
+fun parseWorkspaceMeta(value: JsonElement?): WorkspaceMeta {
+  val o = value as? JsonObject ?: return WorkspaceMeta(emptySet(), emptySet())
+  return WorkspaceMeta(
+    pinned = o.idSet("pinnedSessionIds", "pinned"),
+    archived = o.idSet("archivedSessionIds", "archived"),
+  )
+}
+
+/**
+ * Pinned ids from a workspace.pinSession/unpinSession value; when the host
+ * returns no list, [fallbackId] (the just-pinned session) becomes the set.
+ */
+fun parsePinnedSessionIds(value: JsonElement?, fallbackId: String? = null): Set<String> {
+  val pinned = parseWorkspaceMeta(value).pinned
+  return pinned.ifEmpty { if (fallbackId != null) setOf(fallbackId) else pinned }
+}
+
+data class TurnChangeFile(val index: Int, val path: String, val kind: String?)
+
+data class TurnChanges(val turn: Int?, val files: List<TurnChangeFile>)
+
+/**
+ * Parses a changes.summary body. Flat shape {turn, files:[...]} is used
+ * directly; with {turns:[{turn,files},...]} the LAST turn entry wins (the
+ * latest recorded turn — the endpoint is always queried by seq, so earlier
+ * entries are history the phone did not ask for). File kind comes from
+ * kind|status|change|type; missing index defaults to array position.
+ */
+fun parseTurnChanges(value: JsonElement?): TurnChanges {
+  fun filesOf(o: JsonObject): List<TurnChangeFile> {
+    val arr = o["files"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+    return arr.mapIndexedNotNull { i, el ->
+      val f = el as? JsonObject ?: return@mapIndexedNotNull null
+      TurnChangeFile(
+        index = f.int("index") ?: i,
+        path = f.str("path") ?: f.str("file") ?: f.str("name") ?: "",
+        kind = f.str("kind") ?: f.str("status") ?: f.str("change") ?: f.str("type"),
+      )
+    }
+  }
+  val o = value as? JsonObject ?: return TurnChanges(null, emptyList())
+  val turns = o["turns"] as? kotlinx.serialization.json.JsonArray
+  if (turns != null) {
+    val last = turns.lastOrNull() as? JsonObject ?: return TurnChanges(null, emptyList())
+    return TurnChanges(turn = last.lng("turn")?.toInt(), files = filesOf(last))
+  }
+  return TurnChanges(turn = o.lng("turn")?.toInt(), files = filesOf(o))
+}
+
+/** First string field among diff|text|patch|unifiedDiff|content, else null. */
+fun extractChangesDiffText(value: JsonElement?): String? {
+  val o = value as? JsonObject ?: return null
+  for (k in listOf("diff", "text", "patch", "unifiedDiff", "content")) {
+    o.str(k)?.let { return it }
+  }
+  return null
+}
+
+data class InboxTransfer(
+  val id: String,
+  val fileName: String,
+  val sizeBytes: Long,
+  val phase: String?,
+)
+
+/** Parses an inbox list value {transfers:[...]} (bare arrays also accepted). */
+fun parseInboxTransfers(value: JsonElement?): List<InboxTransfer> {
+  val arr = (value as? kotlinx.serialization.json.JsonArray)
+    ?: (value as? JsonObject)?.get("transfers") as? kotlinx.serialization.json.JsonArray
+    ?: return emptyList()
+  return arr.mapNotNull { el ->
+    val o = el as? JsonObject ?: return@mapNotNull null
+    val id = o.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    InboxTransfer(
+      id = id,
+      fileName = o.str("fileName") ?: o.str("name") ?: "",
+      sizeBytes = o.lng("size") ?: o.lng("sizeBytes") ?: o.lng("bytes") ?: 0L,
+      phase = o.str("phase") ?: o.str("status"),
+    )
+  }
+}
+
+data class InboxAccept(
+  val ticket: String,
+  val fileName: String,
+  val sizeBytes: Long,
+  val sha256: String?,
+)
+
+/** Parses an inbox accept value {ticket,fileName,size,sha256}; null without a ticket. */
+fun parseInboxAccept(value: JsonElement?): InboxAccept? {
+  val o = value as? JsonObject ?: return null
+  val ticket = o.str("ticket")?.takeIf { it.isNotBlank() } ?: return null
+  return InboxAccept(
+    ticket = ticket,
+    fileName = o.str("fileName") ?: o.str("name") ?: "",
+    sizeBytes = o.lng("size") ?: o.lng("sizeBytes") ?: o.lng("bytes") ?: 0L,
+    sha256 = o.str("sha256"),
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 

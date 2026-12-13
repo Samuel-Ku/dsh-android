@@ -107,4 +107,45 @@ interface GatewayApi {
     refRevision: Long?,
     objective: String? = null,
   )
+
+  // -- Batch 3b: workspace meta, turn changes, file inbox ----------------------
+
+  /** workspace.list meta: pinned + archived session id sets. */
+  suspend fun workspaceMeta(): WorkspaceMeta
+
+  /** workspace.pinSession; returns the resulting pinned set (fallback: just-pinned id). */
+  suspend fun pinSession(sessionId: String): Set<String>
+
+  /** workspace.unpinSession; returns the resulting pinned set. */
+  suspend fun unpinSession(sessionId: String): Set<String>
+
+  /** workspace.unarchiveSession. */
+  suspend fun unarchiveSession(sessionId: String)
+
+  /** GET /api/changes.summary for one recorded turn (by seq). */
+  suspend fun changesSummary(sessionId: String, seq: Long): TurnChanges
+
+  /** GET /api/changes.diff for one changed file; raw diff text. */
+  suspend fun changesDiff(sessionId: String, seq: Long, index: Int): String
+
+  /**
+   * Registers this device with the host file inbox and returns the raw device
+   * object. Falls back to the legacy register action on HTTP 400.
+   */
+  suspend fun inboxRegister(key: String, name: String): JsonObject
+
+  /** GET /api/file-inbox transfer list for [key]. */
+  suspend fun inboxList(key: String): List<InboxTransfer>
+
+  /** Accepts a transfer; returns ticket + file facts for the download step. */
+  suspend fun inboxAccept(key: String, id: String): InboxAccept
+
+  /** Rejects a pending transfer. */
+  suspend fun inboxReject(key: String, id: String)
+
+  /** Sends a receipt for a transfer phase (e.g. downloaded/failed). */
+  suspend fun inboxAck(key: String, id: String, phase: String)
+
+  /** Downloads an accepted inbox file by ticket (raw bytes, 64MiB cap). */
+  suspend fun inboxDownload(id: String, ticket: String): ByteArray
 }

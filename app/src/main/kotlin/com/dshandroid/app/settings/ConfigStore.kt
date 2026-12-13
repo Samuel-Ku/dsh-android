@@ -33,6 +33,12 @@ class ConfigStore(context: Context) {
             .apply()
     }
 
+    /** Stable per-install file-inbox device key (32 hex chars), persisted. */
+    fun inboxKey(): String =
+        prefs.getString(KEY_INBOX_KEY, null) ?: UUID.randomUUID().toString().replace("-", "").also {
+            prefs.edit().putString(KEY_INBOX_KEY, it).apply()
+        }
+
     fun clear() {
         prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).apply()
     }
@@ -41,5 +47,6 @@ class ConfigStore(context: Context) {
         const val KEY_BASE = "base_url"
         const val KEY_TOKEN = "token"
         const val KEY_CLIENT_ID = "client_id"
+        const val KEY_INBOX_KEY = "inbox_key"
     }
 }

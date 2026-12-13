@@ -9,6 +9,8 @@ import com.dshandroid.app.data.AttachmentRef
 import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.GatewayApi
+import com.dshandroid.app.data.cache.ApprovalJournal
+import com.dshandroid.app.data.cache.ApprovalRecord
 import com.dshandroid.app.data.cache.SessionCache
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
@@ -73,6 +75,19 @@ data class AppUiState(
     val subagentRows: List<com.dshandroid.app.ui.chat.SubagentRow> = emptyList(),
     val subagentsLoading: Boolean = false,
     val subagentsError: String? = null,
+    val pinnedIds: Set<String> = emptySet(),
+    val archivedIds: Set<String> = emptySet(),
+    val showArchived: Boolean = false,
+    val approvalRows: List<com.dshandroid.app.ui.chat.ApprovalRow> = emptyList(),
+    val inboxRows: List<com.dshandroid.app.ui.chat.InboxRow> = emptyList(),
+    val inboxLoading: Boolean = false,
+    val inboxError: String? = null,
+    val turnChanges: com.dshandroid.app.data.TurnChanges? = null,
+    val turnChangesSeq: Long? = null,
+    val turnDiffText: String? = null,
+    val turnDiffLoading: Boolean = false,
+    val turnDiffError: String? = null,
+    val selectedDiffIndex: Int? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -82,7 +97,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var client: GatewayApi? = null
     private val presetsStore = PresetsStore(app)
-    private val cache = SessionCache(java.io.File(app.cacheDir, "dsh_cache"))
+    private val cacheDir = java.io.File(app.cacheDir, "dsh_cache")
+    private val cache = SessionCache(cacheDir)
+    private val journal = ApprovalJournal(cacheDir)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -149,6 +166,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .sortedByDescending { maxOf(it.createdAt, it.updatedAt) }
                 withContext(Dispatchers.IO) { cache.saveSessions(visible) }
                 _state.update { s -> s.copy(sessions = visible, sessionsLoading = false) }
+                viewModelScope.launch {
+                    runCatching { c.workspaceMeta() }.onSuccess { meta ->
+                        _state.update { it.copy(pinnedIds = meta.pinned, archivedIds = meta.archived) }
+                    }
+                }
             } catch (e: Exception) {
                 val cached = withContext(Dispatchers.IO) { cache.loadSessions() }
                 if (cached.isNotEmpty()) {
@@ -400,6 +422,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun answerQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>) {
         val c = client ?: return
         _state.update { it.copy(pendingQuestions = it.pendingQuestions - rpcId) }
+        val detail = answers.joinToString("; ") {
+            (it.selected + listOfNotNull(it.custom.takeIf { s -> s.isNotBlank() })).joinToString(", ")
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            journal.append(ApprovalRecord(System.currentTimeMillis(), sessionId, "question", null, "answered", detail.take(600)))
+        }
         viewModelScope.launch {
             runCatching { c.respondQuestion(rpcId, sessionId, answers) }
                 .onFailure { e -> _state.update { it.copy(chatError = e.message) } }
@@ -408,10 +436,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun decideApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean) {
         val c = client ?: return
+        val toolName = _state.value.pendingApprovals[rpcId]?.toolName
         _state.update { it.copy(pendingApprovals = it.pendingApprovals - rpcId) }
+        viewModelScope.launch(Dispatchers.IO) {
+            journal.append(ApprovalRecord(System.currentTimeMillis(), sessionId, "approval", toolName, if (allowed) "allowed-once" else "rejected", null))
+        }
         viewModelScope.launch {
             runCatching { c.respondApproval(rpcId, sessionId, approvalId, allowed) }
                 .onFailure { e -> _state.update { it.copy(chatError = e.message) } }
+        }
+    }
+
+    fun loadApprovalHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rows = journal.load().map { com.dshandroid.app.ui.chat.ApprovalRow(it.ts, it.sessionId, it.kind, it.toolName, it.outcome, it.detail) }
+            _state.update { it.copy(approvalRows = rows) }
+        }
+    }
+
+    fun clearApprovalHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            journal.clear()
+            _state.update { it.copy(approvalRows = emptyList()) }
         }
     }
 
@@ -503,6 +549,139 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- pin / workspace meta ----------
+
+    fun refreshWorkspaceMeta() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.workspaceMeta() }.onSuccess { meta ->
+                _state.update { it.copy(pinnedIds = meta.pinned, archivedIds = meta.archived) }
+                refreshSessions()
+            }
+        }
+    }
+
+    fun togglePin(sessionId: String) {
+        val c = client ?: return
+        val pinned = sessionId in _state.value.pinnedIds
+        viewModelScope.launch {
+            runCatching { if (pinned) c.unpinSession(sessionId) else c.pinSession(sessionId) }
+                .onSuccess { ids -> _state.update { it.copy(pinnedIds = ids) } }
+                .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
+        }
+    }
+
+    fun unarchiveSession(sessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.unarchiveSession(sessionId) }
+                .onSuccess { refreshWorkspaceMeta() }
+                .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
+        }
+    }
+
+    fun setShowArchived(show: Boolean) = _state.update { it.copy(showArchived = show) }
+
+    // ---------- file inbox ----------
+
+    fun loadInbox() {
+        val c = client ?: return
+        val key = store.inboxKey()
+        _state.update { it.copy(inboxLoading = true, inboxError = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.inboxRegister(key, "DSH Android") }
+                val rows = withContext(Dispatchers.IO) { c.inboxList(key) }
+                _state.update { s ->
+                    s.copy(
+                        inboxLoading = false,
+                        inboxRows = rows.map { com.dshandroid.app.ui.chat.InboxRow(it.id, it.fileName, it.sizeBytes, it.phase) },
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Inbox unavailable") }
+            }
+        }
+    }
+
+    fun receiveInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
+        val c = client ?: return
+        val key = store.inboxKey()
+        _state.update { it.copy(inboxLoading = true, inboxError = null) }
+        viewModelScope.launch {
+            try {
+                val accepted = withContext(Dispatchers.IO) { c.inboxAccept(key, row.id) }
+                val bytes = withContext(Dispatchers.IO) { c.inboxDownload(row.id, accepted.ticket) }
+                if (accepted.sizeBytes > 0 && bytes.size.toLong() != accepted.sizeBytes) throw IllegalStateException("Size mismatch")
+                accepted.sha256?.let { expected ->
+                    val actual = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException("Checksum mismatch")
+                }
+                withContext(Dispatchers.IO) { saveToDownloads(accepted.fileName, bytes) }
+                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "downloaded") } }
+                _state.update { it.copy(inboxLoading = false, chatError = "Saved to Downloads: ${accepted.fileName}") }
+                loadInbox()
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "failed") } }
+                _state.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Receive failed") }
+            }
+        }
+    }
+
+    fun rejectInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.inboxReject(store.inboxKey(), row.id) }
+                .onSuccess { loadInbox() }
+                .onFailure { e -> _state.update { it.copy(inboxError = e.message) } }
+        }
+    }
+
+    private fun saveToDownloads(fileName: String, bytes: ByteArray) {
+        val ctx = getApplication<Application>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+            }
+            val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Downloads insert failed")
+            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Downloads open failed")
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            java.io.File(dir, fileName).writeBytes(bytes)
+        }
+    }
+
+    // ---------- turn diff ----------
+
+    fun loadTurnChanges(sessionId: String, seq: Long) {
+        val c = client ?: return
+        _state.update { it.copy(turnChanges = null, turnChangesSeq = seq, turnDiffText = null, selectedDiffIndex = null, turnDiffError = null, turnDiffLoading = true) }
+        viewModelScope.launch {
+            runCatching { c.changesSummary(sessionId, seq) }
+                .onSuccess { tc -> _state.update { it.copy(turnChanges = tc, turnDiffLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Changes unavailable") } }
+        }
+    }
+
+    fun loadTurnDiff(sessionId: String, seq: Long, index: Int) {
+        val c = client ?: return
+        _state.update { it.copy(selectedDiffIndex = index, turnDiffText = null, turnDiffLoading = true, turnDiffError = null) }
+        viewModelScope.launch {
+            runCatching { c.changesDiff(sessionId, seq, index) }
+                .onSuccess { text -> _state.update { it.copy(turnDiffText = text, turnDiffLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Diff unavailable") } }
+        }
+    }
+
+    fun closeTurnDiffFile() = _state.update { it.copy(selectedDiffIndex = null, turnDiffText = null) }
+
     // ---------- realtime ----------
 
     private fun onFrame(frame: RealtimeFrame) {
@@ -548,7 +727,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is RealtimeFrame.QuestionResolved -> _state.update { s ->
                 s.copy(pendingQuestions = s.pendingQuestions.filterKeys { it != frame.questionRpcId })
             }
-            is RealtimeFrame.HostChanged -> refreshSessions()
+            is RealtimeFrame.HostChanged -> {
+                if (frame.type == "host/pinned-sessions-changed") {
+                    val arr = frame.payload["pinnedSessionIds"] as? kotlinx.serialization.json.JsonArray
+                    if (arr != null) {
+                        val ids = arr.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+                        _state.update { it.copy(pinnedIds = ids) }
+                    }
+                }
+                refreshSessions()
+            }
             is RealtimeFrame.Other -> {
                 // Live projection updates for the open session: {type:"session/projection", sessionId, key, value}
                 val p = frame.payload

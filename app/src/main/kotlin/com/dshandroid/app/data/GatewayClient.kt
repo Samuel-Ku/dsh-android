@@ -353,6 +353,127 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     rpc("goal.$action", payload)
   }
 
+  // -- Batch 3b: workspace meta, turn changes, file inbox ----------------------
+
+  override suspend fun workspaceMeta(): WorkspaceMeta =
+    parseWorkspaceMeta(rpc("workspace.list", JsonObject(emptyMap())))
+
+  override suspend fun pinSession(sessionId: String): Set<String> {
+    val value = rpc("workspace.pinSession", buildJsonObject { put("sessionId", sessionId) })
+    return parsePinnedSessionIds(value, fallbackId = sessionId)
+  }
+
+  override suspend fun unpinSession(sessionId: String): Set<String> {
+    val value = rpc("workspace.unpinSession", buildJsonObject { put("sessionId", sessionId) })
+    return parsePinnedSessionIds(value, fallbackId = null)
+  }
+
+  override suspend fun unarchiveSession(sessionId: String) {
+    rpc("workspace.unarchiveSession", buildJsonObject { put("sessionId", sessionId) })
+  }
+
+  override suspend fun changesSummary(sessionId: String, seq: Long): TurnChanges {
+    val url = "$base/api/changes.summary?sessionId=${enc(sessionId)}&seq=$seq"
+    val (status, body) = httpGet(url, timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("changes.summary", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-changes-response", httpStatus = status, message = "Invalid changes.summary response")
+    return parseTurnChanges(obj)
+  }
+
+  override suspend fun changesDiff(sessionId: String, seq: Long, index: Int): String {
+    val url = "$base/api/changes.diff?sessionId=${enc(sessionId)}&seq=$seq&index=$index"
+    val (status, body) = httpGet(url, timeoutMs = 60_000)
+    if (status !in 200..299) throw httpError("changes.diff", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    return obj?.let { extractChangesDiffText(it) } ?: body
+  }
+
+  override suspend fun inboxRegister(key: String, name: String): JsonObject {
+    val headers = inboxHeaders(key)
+    var (status, body) = httpPostJson(
+      "$base/api/file-inbox",
+      buildJsonObject { put("action", "register-device"); put("name", name) },
+      timeoutMs = 30_000,
+      extraHeaders = headers,
+    )
+    if (status == 400) {
+      // Legacy hosts without register-device: retry once with the old action.
+      val retry = httpPostJson(
+        "$base/api/file-inbox",
+        buildJsonObject { put("action", "register"); put("name", name) },
+        timeoutMs = 30_000,
+        extraHeaders = headers,
+      )
+      status = retry.first; body = retry.second
+    }
+    if (status !in 200..299) throw httpError("inbox register", status, body)
+    return runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-inbox-response", httpStatus = status, message = "Invalid file-inbox response")
+  }
+
+  override suspend fun inboxList(key: String): List<InboxTransfer> {
+    val (status, body) = httpGet("$base/api/file-inbox", timeoutMs = 30_000, extraHeaders = inboxHeaders(key))
+    if (status !in 200..299) throw httpError("inbox list", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-inbox-response", httpStatus = status, message = "Invalid file-inbox response")
+    return parseInboxTransfers(obj)
+  }
+
+  override suspend fun inboxAccept(key: String, id: String): InboxAccept {
+    val (status, body) = inboxAction(key, buildJsonObject {
+      put("action", "accept"); put("id", id)
+    })
+    if (status !in 200..299) throw httpError("inbox accept", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    return parseInboxAccept(obj)
+      ?: throw GatewayException(code = "bad-inbox-accept", httpStatus = status, message = "inbox accept response has no ticket")
+  }
+
+  override suspend fun inboxReject(key: String, id: String) {
+    val (status, body) = inboxAction(key, buildJsonObject {
+      put("action", "reject"); put("id", id)
+    })
+    if (status !in 200..299) throw httpError("inbox reject", status, body)
+  }
+
+  override suspend fun inboxAck(key: String, id: String, phase: String) {
+    val (status, body) = inboxAction(key, buildJsonObject {
+      put("action", "receipt"); put("id", id); put("phase", phase)
+    })
+    if (status !in 200..299) throw httpError("inbox receipt", status, body)
+  }
+
+  override suspend fun inboxDownload(id: String, ticket: String): ByteArray {
+    val url = "$base/fs/inbox-file?id=${enc(id)}&ticket=${enc(ticket)}"
+    val request = Request.Builder()
+      .url(url)
+      .headers(authHeaders(token, clientId))
+      .get()
+      .build()
+    val (status, bytes) = executeBytes(request, timeoutMs = 120_000, maxBytes = INBOX_MAX_BYTES)
+    if (status !in 200..299) {
+      throw GatewayException(code = "http-$status", httpStatus = status, message = "Inbox download failed: HTTP $status")
+    }
+    return bytes
+  }
+
+  private suspend fun inboxAction(key: String, body: JsonObject): Pair<Int, String> =
+    httpPostJson("$base/api/file-inbox", body, timeoutMs = 30_000, extraHeaders = inboxHeaders(key))
+
+  private fun inboxHeaders(key: String): okhttp3.Headers =
+    authHeaders(token, clientId).newBuilder().add("x-dsh-remote-inbox-key", key).build()
+
+  /** Builds a GatewayException from an HTTP error body ({error} when present). */
+  private fun httpError(what: String, status: Int, body: String): GatewayException {
+    val serverError = runCatching { json.parseToJsonElement(body).jsonObject.str("error") }.getOrNull()
+    return GatewayException(
+      code = serverError,
+      httpStatus = status,
+      message = serverError ?: "$what failed: HTTP $status",
+    )
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
@@ -612,23 +733,73 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     return result["value"] ?: JsonNull
   }
 
-  private suspend fun httpGet(url: String, timeoutMs: Long): Pair<Int, String> {
+  private suspend fun httpGet(url: String, timeoutMs: Long, extraHeaders: okhttp3.Headers? = null): Pair<Int, String> {
+    val headers = authHeaders(token, clientId).newBuilder()
+    extraHeaders?.let { headers.addAll(it) }
     val request = Request.Builder()
       .url(url)
-      .headers(authHeaders(token, clientId))
+      .headers(headers.build())
       .get()
       .build()
     return executeCall(request, timeoutMs)
   }
 
-  private suspend fun httpPostJson(url: String, body: JsonObject, timeoutMs: Long): Pair<Int, String> {
+  private suspend fun httpPostJson(
+    url: String,
+    body: JsonObject,
+    timeoutMs: Long,
+    extraHeaders: okhttp3.Headers? = null,
+  ): Pair<Int, String> {
+    val headers = authHeaders(token, clientId, json = true).newBuilder()
+    extraHeaders?.let { headers.addAll(it) }
     val request = Request.Builder()
       .url(url)
-      .headers(authHeaders(token, clientId, json = true))
+      .headers(headers.build())
       .post(body.toString().toRequestBody("application/json".toMediaType()))
       .build()
     return executeCall(request, timeoutMs)
   }
+
+  /** Bytes variant of [executeCall] with a hard size cap (throws GatewayException when exceeded). */
+  private suspend fun executeBytes(request: Request, timeoutMs: Long, maxBytes: Long): Pair<Int, ByteArray> =
+    suspendCancellableCoroutine { cont ->
+      val call = httpClient.newCall(request)
+      call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+      cont.invokeOnCancellation { call.cancel() }
+      call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          if (cont.isActive) cont.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          try {
+            val body = response.body
+            val declared = body?.contentLength() ?: -1L
+            if (declared > maxBytes) {
+              response.close()
+              if (cont.isActive) {
+                cont.resumeWithException(
+                  GatewayException(code = "too-large", httpStatus = response.code, message = "Response exceeds $maxBytes bytes")
+                )
+              }
+              return
+            }
+            val bytes = body?.bytes() ?: ByteArray(0)
+            if (bytes.size.toLong() > maxBytes) {
+              if (cont.isActive) {
+                cont.resumeWithException(
+                  GatewayException(code = "too-large", httpStatus = response.code, message = "Response exceeds $maxBytes bytes")
+                )
+              }
+              return
+            }
+            if (cont.isActive) cont.resume(response.code to bytes)
+          } catch (e: Exception) {
+            if (cont.isActive) cont.resumeWithException(e)
+          }
+        }
+      })
+    }
 
   /** Executes [request] asynchronously with a per-call timeout; cancellation cancels the call. Returns (status, body). */
   private suspend fun executeCall(request: Request, timeoutMs: Long): Pair<Int, String> =
@@ -657,6 +828,9 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   companion object {
     /** Per-chunk upload cap (4 MiB), matching the web client's chunk size. */
     const val UPLOAD_CHUNK_BYTES: Long = 4L * 1024L * 1024L
+
+    /** Hard cap for inbox downloads (64 MiB), matching the web inbox limit. */
+    const val INBOX_MAX_BYTES: Long = 64L * 1024L * 1024L
 
     private val GOAL_ACTIONS = setOf("pause", "resume", "complete", "clear", "edit")
 

@@ -84,6 +84,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var composerText by remember(sessionId) { mutableStateOf("") }
     var subagentsOpen by remember { mutableStateOf(false) }
     var viewerImage by remember { mutableStateOf<String?>(null) }
+    var approvalHistoryOpen by remember { mutableStateOf(false) }
+    var inboxOpen by remember { mutableStateOf(false) }
+    var turnDiffOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
     val goalPhase = remember(state.projections) { state.projections.goalPhase() }
@@ -110,6 +113,8 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Fork session") }, onClick = { menuOpen = false; vm.forkSession(sessionId) })
                             DropdownMenuItem(text = { Text("Subagents") }, onClick = { menuOpen = false; vm.loadSubagents(sessionId); subagentsOpen = true })
                             DropdownMenuItem(text = { Text("Archive session") }, onClick = { menuOpen = false; vm.archiveSession(sessionId) })
+                            DropdownMenuItem(text = { Text("Approval history") }, onClick = { menuOpen = false; vm.loadApprovalHistory(); approvalHistoryOpen = true })
+                            DropdownMenuItem(text = { Text("File inbox") }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
                         }
                     }
                 },
@@ -124,7 +129,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 if (state.loadingHistory && state.events.isEmpty()) {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 } else {
-                    ChatList(state, vm, sessionId, onImageClick = { viewerImage = it })
+                    ChatList(state, vm, sessionId, onImageClick = { viewerImage = it }, onTurnChanges = { seq ->
+                        vm.loadTurnChanges(sessionId, seq); turnDiffOpen = true
+                    })
                 }
             }
             // Pending approvals / questions (above composer, from most recent)
@@ -208,6 +215,41 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         )
     }
     viewerImage?.let { b64 -> ImageViewerDialog(base64 = b64, onDismiss = { viewerImage = null }) }
+    if (approvalHistoryOpen) {
+        ApprovalHistorySheet(
+            rows = state.approvalRows,
+            onClear = { vm.clearApprovalHistory() },
+            onDismiss = { approvalHistoryOpen = false },
+        )
+    }
+    if (inboxOpen) {
+        FileInboxSheet(
+            rows = state.inboxRows,
+            loading = state.inboxLoading,
+            error = state.inboxError,
+            onReceive = { vm.receiveInbox(it) },
+            onReject = { vm.rejectInbox(it) },
+            onRefresh = { vm.loadInbox() },
+            onDismiss = { inboxOpen = false },
+        )
+    }
+    if (turnDiffOpen) {
+        TurnDiffSheet(
+            turnLabel = state.turnChanges?.turn?.let { "Turn $it changes" } ?: "Turn changes",
+            files = state.turnChanges?.files?.map { TurnFileRow(it.index, it.path, it.kind) } ?: emptyList(),
+            loading = state.turnDiffLoading && state.turnChanges == null,
+            error = state.turnDiffError,
+            diffText = state.turnDiffText,
+            diffLoading = state.turnDiffLoading && state.selectedDiffIndex != null,
+            selectedIndex = state.selectedDiffIndex,
+            onSelectFile = { row ->
+                val seq = state.turnChangesSeq ?: return@TurnDiffSheet
+                vm.loadTurnDiff(sessionId, seq, row.index)
+            },
+            onBackToFiles = { vm.closeTurnDiffFile() },
+            onDismiss = { turnDiffOpen = false },
+        )
+    }
     if (subagentsOpen) {
         SubagentsSheet(
             rows = state.subagentRows,
@@ -257,7 +299,7 @@ private fun extractPlanTitle(plan: kotlinx.serialization.json.JsonObject?): Stri
     }
 
 @Composable
-private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit) {
+private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
     val listState = rememberLazyListState()
     val itemCount = state.events.size + if (state.hasMoreHistory) 1 else 0
     LaunchedEffect(state.events.size) {
@@ -270,13 +312,13 @@ private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onI
             }
         }
         items(state.events, key = { it.seq }, contentType = { it.type }) { event ->
-            EventRow(event = event, state = state, vm = vm, sessionId = sessionId, onImageClick = onImageClick)
+            EventRow(event = event, state = state, vm = vm, sessionId = sessionId, onImageClick = onImageClick, onTurnChanges = onTurnChanges)
         }
     }
 }
 
 @Composable
-private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit) {
+private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
     when (event.type) {
         "user/message", "assistant/message", "assistant/attempt" -> {
             val parsed = remember(event.seq) { event.parseMessage() } ?: return
@@ -306,6 +348,9 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
             if (reason.contains("error", ignoreCase = true)) {
                 Text("Turn ended with error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
+        }
+        "workspace/changes" -> {
+            OutlinedButton(onClick = { onTurnChanges(event.seq) }) { Text("View turn changes") }
         }
         "agent/error" -> Text(
             event.data["message"]?.toString()?.trim('"') ?: "Agent error",

@@ -325,6 +325,82 @@ class ModelsTest {
     assertNull(none.goalRefRevision())
   }
 
+  // -- Batch 3b: workspace meta / turn changes / inbox parsing ------------------
+
+  @Test fun parseWorkspaceMeta_shapes() {
+    val meta = parseWorkspaceMeta(obj("""{"pinnedSessionIds":["a","b",42,""],"archivedSessionIds":["c"]}"""))
+    assertEquals(setOf("a", "b"), meta.pinned)
+    assertEquals(setOf("c"), meta.archived)
+    val alias = parseWorkspaceMeta(obj("""{"pinned":["x"],"archived":["y"]}"""))
+    assertEquals(setOf("x"), alias.pinned)
+    assertEquals(setOf("y"), alias.archived)
+    assertEquals(WorkspaceMeta(emptySet(), emptySet()), parseWorkspaceMeta(obj("""{}""")))
+    assertEquals(WorkspaceMeta(emptySet(), emptySet()), parseWorkspaceMeta(null))
+  }
+
+  @Test fun parsePinnedSessionIds_fallback() {
+    assertEquals(setOf("a", "b"), parsePinnedSessionIds(obj("""{"pinnedSessionIds":["a","b"]}"""), fallbackId = "zzz"))
+    assertEquals(setOf("s1"), parsePinnedSessionIds(obj("""{}"""), fallbackId = "s1"))
+    assertEquals(emptySet<String>(), parsePinnedSessionIds(obj("""{}"""), fallbackId = null))
+  }
+
+  @Test fun parseTurnChanges_flatAndKindAliases() {
+    val flat = parseTurnChanges(
+      obj("""{"turn":4,"files":[{"index":0,"path":"/a.kt","kind":"modified"},{"path":"/b.kt","status":"added"},{"index":5,"path":"/c.kt","change":"deleted"},{"index":6,"path":"/d.kt","type":"renamed"}]}""")
+    )
+    assertEquals(4, flat.turn)
+    assertEquals(
+      listOf(
+        TurnChangeFile(0, "/a.kt", "modified"),
+        TurnChangeFile(1, "/b.kt", "added"),
+        TurnChangeFile(5, "/c.kt", "deleted"),
+        TurnChangeFile(6, "/d.kt", "renamed"),
+      ),
+      flat.files,
+    )
+  }
+
+  @Test fun parseTurnChanges_turnsArrayTakesLast() {
+    val multi = parseTurnChanges(
+      obj("""{"turns":[{"turn":1,"files":[{"index":0,"path":"/old","kind":"modified"}]},{"turn":3,"files":[{"index":0,"path":"/new","kind":"added"}]}]}""")
+    )
+    assertEquals(3, multi.turn)
+    assertEquals(listOf(TurnChangeFile(0, "/new", "added")), multi.files)
+    assertEquals(TurnChanges(null, emptyList()), parseTurnChanges(obj("""{"turns":[]}""")))
+    assertEquals(TurnChanges(null, emptyList()), parseTurnChanges(null))
+    assertEquals(TurnChanges(2, emptyList()), parseTurnChanges(obj("""{"turn":2}""")))
+  }
+
+  @Test fun extractChangesDiffText_fieldsAndFallback() {
+    assertEquals("D", extractChangesDiffText(obj("""{"diff":"D","text":"T"}""")))
+    assertEquals("T", extractChangesDiffText(obj("""{"patch":42,"text":"T"}""")))
+    assertEquals("U", extractChangesDiffText(obj("""{"unifiedDiff":"U"}""")))
+    assertEquals("C", extractChangesDiffText(obj("""{"content":"C"}""")))
+    assertNull(extractChangesDiffText(obj("""{"other":1}""")))
+    assertNull(extractChangesDiffText(null))
+  }
+
+  @Test fun parseInbox_shapes() {
+    val transfers = parseInboxTransfers(
+      obj("""{"transfers":[{"id":"t1","fileName":"a.log","size":123,"phase":"pending"},{"id":"t2","name":"b.txt","sizeBytes":9,"status":"done"},{"fileName":"no-id"},{"id":"t3","bytes":"77"}]}""")
+    )
+    assertEquals(
+      listOf(
+        InboxTransfer("t1", "a.log", 123L, "pending"),
+        InboxTransfer("t2", "b.txt", 9L, "done"),
+        InboxTransfer("t3", "", 77L, null),
+      ),
+      transfers,
+    )
+    assertEquals(emptyList<InboxTransfer>(), parseInboxTransfers(null))
+
+    val accept = parseInboxAccept(obj("""{"ticket":"tk1","fileName":"a.log","size":123,"sha256":"abc"}"""))!!
+    assertEquals(InboxAccept("tk1", "a.log", 123L, "abc"), accept)
+    assertEquals(InboxAccept("tk2", "b", 5L, null), parseInboxAccept(obj("""{"ticket":"tk2","name":"b","sizeBytes":5}""")))
+    assertNull(parseInboxAccept(obj("""{"fileName":"a.log"}""")))
+    assertNull(parseInboxAccept(null))
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

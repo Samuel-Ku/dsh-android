@@ -82,12 +82,16 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var disconnectConfirm by remember { mutableStateOf(false) }
     var createOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val visibleSessions = remember(state.sessions, query) {
+    val visibleSessions = remember(state.sessions, query, state.pinnedIds, state.archivedIds, state.showArchived) {
         val q = query.trim()
-        if (q.isEmpty()) state.sessions
-        else state.sessions.filter {
-            it.title.contains(q, ignoreCase = true) || (it.cwd?.contains(q, ignoreCase = true) == true)
-        }
+        val base = if (state.showArchived) state.sessions.filter { it.sessionId in state.archivedIds }
+            else state.sessions.filter { it.sessionId !in state.archivedIds }
+        val filtered = if (q.isEmpty()) base
+            else base.filter {
+                it.title.contains(q, ignoreCase = true) || (it.cwd?.contains(q, ignoreCase = true) == true)
+            }
+        // Pinned first (stable within each group — VM already sorted by recency).
+        filtered.sortedByDescending { it.sessionId in state.pinnedIds }
     }
     LaunchedEffect(Unit) { vm.refreshWorkspaces() }
     Scaffold(
@@ -116,6 +120,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 )
+                if (state.archivedIds.isNotEmpty()) {
+                    TextButton(onClick = { vm.setShowArchived(!state.showArchived) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(if (state.showArchived) "Hide archived" else "Archived (${state.archivedIds.size})")
+                    }
+                }
             }
             if (state.sessionsLoading && state.sessions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -132,6 +141,13 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
                                     Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
+                                    if (session.sessionId in state.archivedIds) {
+                                        TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text("Unarchive") }
+                                    } else {
+                                        TextButton(onClick = { vm.togglePin(session.sessionId) }) {
+                                            Text(if (session.sessionId in state.pinnedIds) "📌" else "📍")
+                                        }
+                                    }
                                 }
                                 val whenText = remember(session.updatedAt, session.createdAt) {
                                     formatTime(maxOf(session.updatedAt, session.createdAt))
