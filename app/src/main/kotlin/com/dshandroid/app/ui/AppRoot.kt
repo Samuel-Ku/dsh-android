@@ -81,6 +81,14 @@ private fun ConnectScreen(state: AppUiState, onConnect: (String, String) -> Unit
 private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var disconnectConfirm by remember { mutableStateOf(false) }
     var createOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val visibleSessions = remember(state.sessions, query) {
+        val q = query.trim()
+        if (q.isEmpty()) state.sessions
+        else state.sessions.filter {
+            it.title.contains(q, ignoreCase = true) || (it.cwd?.contains(q, ignoreCase = true) == true)
+        }
+    }
     LaunchedEffect(Unit) { vm.refreshWorkspaces() }
     Scaffold(
         topBar = {
@@ -101,6 +109,14 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             if (state.sessionsError != null) {
                 Text(state.sessionsError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
             }
+            if (state.sessions.isNotEmpty()) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    placeholder = { Text("Search sessions…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
             if (state.sessionsLoading && state.sessions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else if (state.sessions.isEmpty()) {
@@ -110,7 +126,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 }
             } else {
                 LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(state.sessions, key = { it.sessionId }, contentType = { "session" }) { session ->
+                    items(visibleSessions, key = { it.sessionId }, contentType = { "session" }) { session ->
                         Card(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(session.sessionId) }) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -83,6 +83,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var presetsManageOpen by remember { mutableStateOf(false) }
     var composerText by remember(sessionId) { mutableStateOf("") }
     var subagentsOpen by remember { mutableStateOf(false) }
+    var viewerImage by remember { mutableStateOf<String?>(null) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
     val goalPhase = remember(state.projections) { state.projections.goalPhase() }
@@ -123,7 +124,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 if (state.loadingHistory && state.events.isEmpty()) {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 } else {
-                    ChatList(state, vm, sessionId)
+                    ChatList(state, vm, sessionId, onImageClick = { viewerImage = it })
                 }
             }
             // Pending approvals / questions (above composer, from most recent)
@@ -206,6 +207,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { presetsManageOpen = false },
         )
     }
+    viewerImage?.let { b64 -> ImageViewerDialog(base64 = b64, onDismiss = { viewerImage = null }) }
     if (subagentsOpen) {
         SubagentsSheet(
             rows = state.subagentRows,
@@ -255,7 +257,7 @@ private fun extractPlanTitle(plan: kotlinx.serialization.json.JsonObject?): Stri
     }
 
 @Composable
-private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String) {
+private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit) {
     val listState = rememberLazyListState()
     val itemCount = state.events.size + if (state.hasMoreHistory) 1 else 0
     LaunchedEffect(state.events.size) {
@@ -268,13 +270,13 @@ private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String) {
             }
         }
         items(state.events, key = { it.seq }, contentType = { it.type }) { event ->
-            EventRow(event = event, state = state, vm = vm, sessionId = sessionId)
+            EventRow(event = event, state = state, vm = vm, sessionId = sessionId, onImageClick = onImageClick)
         }
     }
 }
 
 @Composable
-private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String) {
+private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit) {
     when (event.type) {
         "user/message", "assistant/message", "assistant/attempt" -> {
             val parsed = remember(event.seq) { event.parseMessage() } ?: return
@@ -287,7 +289,7 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Text(if (isUser) "You" else "DSH", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    parsed.blocks.forEach { block -> BlockView(block, state, vm, sessionId) }
+                    parsed.blocks.forEach { block -> BlockView(block, state, vm, sessionId, onImageClick) }
                 }
             }
         }
@@ -314,7 +316,7 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
 }
 
 @Composable
-private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, sessionId: String) {
+private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit) {
     when (block) {
         is ParsedBlock.Text -> MarkdownText(block.text)
         is ParsedBlock.Thinking -> {
@@ -324,10 +326,10 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
                 if (expanded) Text(block.text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
         }
-        is ParsedBlock.ImageInline -> Base64Image(block.base64)
+        is ParsedBlock.ImageInline -> Base64Image(block.base64, onClick = { onImageClick(block.base64) })
         is ParsedBlock.ImageRef -> {
             val b64 = state.attachedImagesBase64[block.ref.attachmentId]
-            if (b64 != null) Base64Image(b64)
+            if (b64 != null) Base64Image(b64, onClick = { onImageClick(b64) })
             else {
                 LaunchedEffect(block.ref.attachmentId) { vm.ensureAttachmentImage(sessionId, block.ref) }
                 Text("[image: ${block.ref.name ?: "attachment"}]", style = MaterialTheme.typography.bodySmall)
@@ -340,7 +342,7 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
 }
 
 @Composable
-private fun Base64Image(base64: String) {
+private fun Base64Image(base64: String, onClick: (() -> Unit)? = null) {
     val bitmap = remember(base64) {
         try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -348,7 +350,7 @@ private fun Base64Image(base64: String) {
         } catch (_: Exception) { null }
     }
     if (bitmap != null) {
-        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "image", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "image", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier))
     } else {
         Text("[image]", style = MaterialTheme.typography.bodySmall)
     }

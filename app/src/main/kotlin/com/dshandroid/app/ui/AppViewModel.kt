@@ -9,6 +9,7 @@ import com.dshandroid.app.data.AttachmentRef
 import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.GatewayApi
+import com.dshandroid.app.data.cache.SessionCache
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
 import com.dshandroid.app.data.goalRefId
@@ -81,6 +82,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var client: GatewayApi? = null
     private val presetsStore = PresetsStore(app)
+    private val cache = SessionCache(java.io.File(app.cacheDir, "dsh_cache"))
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -143,13 +145,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val list = withContext(Dispatchers.IO) { c.listSessions() }
-                _state.update { s ->
-                    val visible = list.filter { !it.blank && it.origin != "subagent" }
-                        .sortedByDescending { maxOf(it.createdAt, it.updatedAt) }
-                    s.copy(sessions = visible, sessionsLoading = false)
-                }
+                val visible = list.filter { !it.blank && it.origin != "subagent" }
+                    .sortedByDescending { maxOf(it.createdAt, it.updatedAt) }
+                withContext(Dispatchers.IO) { cache.saveSessions(visible) }
+                _state.update { s -> s.copy(sessions = visible, sessionsLoading = false) }
             } catch (e: Exception) {
-                _state.update { it.copy(sessionsLoading = false, sessionsError = e.message ?: "list failed") }
+                val cached = withContext(Dispatchers.IO) { cache.loadSessions() }
+                if (cached.isNotEmpty()) {
+                    _state.update { it.copy(sessions = cached, sessionsLoading = false, sessionsError = (e.message ?: "list failed") + " (showing cached)") }
+                } else {
+                    _state.update { it.copy(sessionsLoading = false, sessionsError = e.message ?: "list failed") }
+                }
             }
         }
     }
@@ -294,12 +300,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         loadPresets()
         loadSlashCatalog(sessionId)
+        // Instant offline open from cache, then network truth merges over it.
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = cache.loadEvents(sessionId)
+            if (cached.isNotEmpty()) {
+                _state.update { s ->
+                    if (s.currentSessionId == sessionId && s.events.isEmpty()) s.copy(events = cached, loadingHistory = false) else s
+                }
+            }
+        }
         viewModelScope.launch {
             try {
                 val page = c.history(sessionId, maxMessages = 60)
+                withContext(Dispatchers.IO) { cache.appendEvents(sessionId, page.events) }
                 _state.update { s ->
                     if (s.currentSessionId != sessionId) s else s.copy(
-                        events = page.events.sortedBy { it.seq },
+                        events = (s.events + page.events).distinctBy { it.seq }.sortedBy { it.seq },
                         hasMoreHistory = page.hasMore,
                         liveReasoning = page.partialReasoning,
                         projections = page.projections ?: s.projections,
@@ -320,6 +336,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val before = s.events.first().seq
         viewModelScope.launch {
             runCatching { c.history(sessionId, maxMessages = 60, beforeSeq = before) }.onSuccess { page ->
+                viewModelScope.launch(Dispatchers.IO) { cache.appendEvents(sessionId, page.events) }
                 _state.update { cur ->
                     val merged = (page.events + cur.events).distinctBy { it.seq }.sortedBy { it.seq }
                     cur.copy(events = merged, hasMoreHistory = page.hasMore)
@@ -501,9 +518,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     refreshSessions()
                     return
                 }
+                val alreadyHave = _state.value.events.any { it.seq == frame.event.seq }
                 _state.update { s ->
-                    if (s.events.any { it.seq == frame.event.seq }) s
+                    if (alreadyHave) s
                     else s.copy(events = s.events + frame.event)
+                }
+                if (!alreadyHave) {
+                    val ev = frame.event
+                    viewModelScope.launch(Dispatchers.IO) { cache.appendEvents(frame.sessionId, listOf(ev)) }
                 }
                 when (frame.event.type) {
                     "assistant/message", "assistant/attempt" -> {
