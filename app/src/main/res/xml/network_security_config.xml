@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release policy: system CAs only. The debug variant
+     (app/src/debug/res/xml/network_security_config.xml) additionally
+     trusts user-added CAs so local PKI test brokers can be exercised. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
