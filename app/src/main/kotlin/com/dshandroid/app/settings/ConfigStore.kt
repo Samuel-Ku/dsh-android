@@ -1,0 +1,45 @@
+package com.dshandroid.app.settings
+
+import android.content.Context
+import java.util.UUID
+
+/** Persists the gateway connection config (base URL + token + stable client id).
+ *  Plain MODE_PRIVATE prefs for MVP; token-at-rest encryption is a follow-up
+ *  (see docs/DESKTOP-PARITY.md / roadmap). */
+class ConfigStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("dsh_android_config", Context.MODE_PRIVATE)
+
+    data class Config(val baseUrl: String, val token: String, val clientId: String)
+
+    fun load(): Config? {
+        val base = prefs.getString(KEY_BASE, null)?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
+        val token = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+        val clientId = prefs.getString(KEY_CLIENT_ID, null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString(KEY_CLIENT_ID, it).apply()
+        }
+        return Config(baseUrl = base, token = token, clientId = clientId)
+    }
+
+    fun clientId(): String =
+        prefs.getString(KEY_CLIENT_ID, null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString(KEY_CLIENT_ID, it).apply()
+        }
+
+    fun save(baseUrl: String, token: String) {
+        prefs.edit()
+            .putString(KEY_BASE, baseUrl.trim().trimEnd('/'))
+            .putString(KEY_TOKEN, token.trim())
+            .putString(KEY_CLIENT_ID, clientId())
+            .apply()
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).apply()
+    }
+
+    private companion object {
+        const val KEY_BASE = "base_url"
+        const val KEY_TOKEN = "token"
+        const val KEY_CLIENT_ID = "client_id"
+    }
+}

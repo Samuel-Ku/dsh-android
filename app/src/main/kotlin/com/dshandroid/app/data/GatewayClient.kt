@@ -1,0 +1,578 @@
+package com.dshandroid.app.data
+
+import com.dshandroid.app.net.PollClient
+import com.dshandroid.app.net.RawFrame
+import com.dshandroid.app.net.TicketResult
+import com.dshandroid.app.net.WsClient
+import com.dshandroid.app.net.authHeaders
+import com.dshandroid.app.net.backoffDelayMs
+import com.dshandroid.app.net.newUuid
+import com.dshandroid.app.net.normalizedBase
+import com.dshandroid.app.net.randomHex32
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.random.Random
+
+/** Gateway failure: [code] is the RPC error code when the server sent one. */
+class GatewayException(
+  val code: String?,
+  val httpStatus: Int? = null,
+  message: String,
+) : Exception(message)
+
+/**
+ * Client for one dsh-remote gateway instance.
+ *
+ * Wire contract (phone always uses the dotted legacy surface):
+ * - Every call sends Authorization: Bearer <token>, x-dsh-remote-client: app
+ *   and x-dsh-remote-client-id: <clientId> (stable UUID chosen by the caller).
+ *   RPC and /api/respond also send Content-Type: application/json.
+ * - RPC: POST {base}/api/<method> {"type":"client-request","rpcId","method","payload"}
+ *   -> {"rpcId","result":{"ok":true,"value":...}}; result.ok=false carries
+ *   {"error":{"code","message"}} and surfaces as [GatewayException].
+ * - The underlying OkHttp client has retryOnConnectionFailure disabled, so a
+ *   timed-out session.prompt is NEVER silently re-sent (it may already have
+ *   been delivered). Callers must not auto-retry prompt either.
+ *
+ * [baseUrl] is stored verbatim except trailing slashes are trimmed.
+ */
+class GatewayClient(baseUrl: String, private val token: String, private val clientId: String) {
+  private val base: String = normalizedBase(baseUrl)
+
+  private val json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    isLenient = true
+  }
+
+  private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .writeTimeout(60, TimeUnit.SECONDS)
+    .pingInterval(20, TimeUnit.SECONDS)
+    .retryOnConnectionFailure(false)
+    .build()
+
+  private val wsClient = WsClient(base, token, clientId, httpClient, json)
+  private val pollClient = PollClient(base, token, clientId, httpClient, json)
+
+  // -- health / auth --------------------------------------------------------
+
+  /**
+   * GET {base}/health?probe=fresh. Throws [GatewayException] when the
+   * endpoint answers with a `service` other than "dsh-remote" (legacy
+   * gateways without a service field are accepted, matching the web client);
+   * non-2xx also throws.
+   */
+  suspend fun health(): HealthInfo {
+    val (status, body) = httpGet("$base/health?probe=fresh", timeoutMs = 10_000)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-health-response", httpStatus = status, message = "Invalid health response")
+    val service = obj.str("service")
+    if (service != null && service != "dsh-remote") {
+      throw GatewayException(code = "not-dsh-remote", httpStatus = status, message = "Not a dsh-remote gateway (service=$service)")
+    }
+    if (status !in 200..299) {
+      throw GatewayException(code = "http-$status", httpStatus = status, message = "Health check failed: HTTP $status")
+    }
+    return HealthInfo(
+      ok = obj.bool("ok") ?: (status in 200..299),
+      service = service,
+      status = obj.str("status"),
+      upstreamOk = obj.bool("upstreamOk") ?: obj.bool("upstreamReachable"),
+    )
+  }
+
+  /**
+   * Auth probe: GET /api/events.poll?kind=host&wait=0&check=1 with headers.
+   * True only when the gateway confirms {ok:true} (or returns an events
+   * page). Never throws; transport/auth failures return false.
+   */
+  suspend fun authProbe(): Boolean = try {
+    val (status, body) = httpGet("$base/api/events.poll?kind=host&wait=0&check=1", timeoutMs = 8_000)
+    if (status !in 200..299) false
+    else {
+      val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+      (obj.bool("ok") == true && (obj.bool("check") == true || obj.str("kind") == "host")) ||
+        obj["events"] is JsonArray
+    }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    false
+  }
+
+  // -- sessions ---------------------------------------------------------------
+
+  suspend fun listSessions(): List<SessionSummary> {
+    val value = rpc("session.list", JsonObject(emptyMap()))
+    val items = (value as? JsonObject)?.get("items") as? JsonArray ?: return emptyList()
+    return items.mapNotNull { (it as? JsonObject)?.let(::parseSessionSummary) }
+  }
+
+  suspend fun listWorkspaces(): List<Workspace> {
+    val value = rpc("workspace.list", JsonObject(emptyMap()))
+    val obj = value as? JsonObject ?: return emptyList()
+    val items = (obj["items"] ?: obj["workspaces"]) as? JsonArray ?: return emptyList()
+    return items.mapNotNull { el ->
+      val o = el as? JsonObject ?: return@mapNotNull null
+      val id = o.str("workspaceId") ?: return@mapNotNull null
+      Workspace(workspaceId = id, path = o.str("path") ?: "")
+    }
+  }
+
+  suspend fun history(sessionId: String, maxMessages: Int = 60, beforeSeq: Long? = null): HistoryPage {
+    val payload = buildJsonObject {
+      put("sessionId", sessionId)
+      put("maxMessages", maxMessages)
+      if (beforeSeq != null) put("beforeSeq", beforeSeq)
+    }
+    val value = rpc("session.history", payload) as? JsonObject ?: return HistoryPage(emptyList(), false, emptyList())
+    val events = (value["events"] as? JsonArray)?.mapNotNull { parseChatEvent(it) } ?: emptyList()
+    return HistoryPage(
+      events = events,
+      hasMore = value.bool("hasMore") ?: false,
+      partialReasoning = parseReasoningBlocks(value["partialReasoning"]),
+    )
+  }
+
+  /**
+   * Sends a prompt. Single attempt only — never auto-retried (see class doc).
+   * Image blocks carry inline base64; file blocks reference a [uploadChatFile]
+   * receipt.
+   */
+  suspend fun prompt(sessionId: String, content: List<ContentBlock>, mode: String = "queue") {
+    val payload = buildJsonObject {
+      put("sessionId", sessionId)
+      put("mode", mode)
+      put("content", buildJsonArray {
+        for (block in content) {
+          when (block) {
+            is ContentBlock.Text -> add(buildJsonObject {
+              put("type", "text"); put("text", block.text)
+            })
+            is ContentBlock.Image -> add(buildJsonObject {
+              put("type", "image"); put("mediaType", block.mediaType); put("data", block.base64)
+              if (block.name != null) put("name", block.name)
+            })
+            is ContentBlock.File -> add(buildJsonObject {
+              put("type", "file"); put("receiptId", block.receiptId)
+            })
+          }
+        }
+      })
+    }
+    rpc("session.prompt", payload)
+  }
+
+  /**
+   * Slash-command diversion. Exact shape verified at public/app.js:3937 in
+   * the reference web client: POST {base}/remote/api/command with body
+   * {"sessionId": <id>, "line": <trimmed text>, "async": true} and the
+   * standard auth headers. Response {ok, executed, accepted, operation?}:
+   * `accepted:true` means an async operation started (watch realtime /
+   * command-status for completion); executed:false is reported as a
+   * [GatewayException] so the caller can fall back to local handling.
+   */
+  suspend fun sendCommand(sessionId: String, text: String) {
+    val body = buildJsonObject {
+      put("sessionId", sessionId)
+      put("line", text.trim())
+      put("async", true)
+    }
+    val (status, respBody) = httpPostJson("$base/remote/api/command", body, timeoutMs = 60_000)
+    if (status == 401) throw GatewayException(code = "AUTH", httpStatus = 401, message = "Unauthorized")
+    if (status !in 200..299) {
+      throw GatewayException(code = "http-$status", httpStatus = status, message = "Command failed: HTTP $status")
+    }
+    val obj = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-command-response", httpStatus = status, message = "Invalid command response")
+    if (obj.bool("ok") != true) {
+      throw GatewayException(code = "command-rejected", httpStatus = status, message = "Command rejected")
+    }
+    if (obj.bool("executed") == false) {
+      throw GatewayException(code = "command-not-executed", httpStatus = status, message = "Command not executed")
+    }
+  }
+
+  /** Creates a session by workspaceId (preferred) or raw cwd. Returns sessionId. */
+  suspend fun createSession(workspaceId: String? = null, cwd: String? = null): String {
+    val payload = buildJsonObject {
+      if (workspaceId != null) put("workspaceId", workspaceId)
+      else if (cwd != null) put("cwd", cwd)
+    }
+    val value = rpc("session.create", payload) as? JsonObject
+      ?: throw GatewayException(code = "bad-create-response", message = "Invalid session.create response")
+    return value.str("sessionId")
+      ?: throw GatewayException(code = "bad-create-response", message = "session.create response has no sessionId")
+  }
+
+  suspend fun cancelSession(sessionId: String) {
+    rpc("session.cancel", buildJsonObject { put("sessionId", sessionId) })
+  }
+
+  suspend fun renameSession(sessionId: String, title: String) {
+    rpc("session.rename", buildJsonObject {
+      put("sessionId", sessionId); put("title", title)
+    })
+  }
+
+  /** Raw passthrough of the session.models value; the UI parses providers/models/efforts. */
+  suspend fun listModels(sessionId: String): JsonObject {
+    val value = rpc("session.models", buildJsonObject { put("sessionId", sessionId) })
+    return value as? JsonObject ?: JsonObject(emptyMap())
+  }
+
+  /** [selection] is passed through verbatim (provider/model/reasoningEffort/...); sessionId wins. */
+  suspend fun selectModel(sessionId: String, selection: JsonObject) {
+    val payload = buildJsonObject {
+      for ((k, v) in selection) put(k, v)
+      put("sessionId", sessionId)
+    }
+    rpc("session.selectModel", payload)
+  }
+
+  /** Generic RPC passthrough returning the raw `value` element (for additive/data-driven calls). */
+  suspend fun callRpc(method: String, payload: JsonObject): JsonElement = rpc(method, payload)
+
+  // -- responses (approval / question) ---------------------------------------
+
+  /**
+   * Answers an approval/requested frame. [rpcId] is the FRAME rpcId.
+   * Outcome wire values: "allowed-once" / "rejected". Returns the server's
+   * `accepted` flag; transport/HTTP failures throw [GatewayException].
+   */
+  suspend fun respondApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean): Boolean =
+    respond(rpcId, buildJsonObject {
+      put("sessionId", sessionId)
+      put("approvalId", approvalId)
+      put("outcome", if (allowed) "allowed-once" else "rejected")
+    })
+
+  /** Answers a question/requested frame. [rpcId] is the FRAME rpcId. */
+  suspend fun respondQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>): Boolean =
+    respond(rpcId, buildJsonObject {
+      put("sessionId", sessionId)
+      put("answer", buildJsonObject {
+        put("answers", buildJsonArray {
+          for (a in answers) {
+            add(buildJsonObject {
+              put("id", a.id)
+              put("selected", buildJsonArray { for (s in a.selected) add(JsonPrimitive(s)) })
+              put("custom", a.custom)
+            })
+          }
+        })
+      })
+    })
+
+  private suspend fun respond(rpcId: String, value: JsonObject): Boolean {
+    val body = buildJsonObject {
+      put("type", "client-response")
+      put("rpcId", rpcId)
+      put("result", buildJsonObject {
+        put("ok", true)
+        put("value", value)
+      })
+    }
+    val (status, respBody) = httpPostJson("$base/api/respond", body, timeoutMs = 15_000)
+    if (status == 401) throw GatewayException(code = "AUTH", httpStatus = 401, message = "Unauthorized")
+    if (status !in 200..299) {
+      throw GatewayException(code = "http-$status", httpStatus = status, message = "Respond failed: HTTP $status")
+    }
+    val obj = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull() ?: return false
+    return obj.bool("accepted") == true
+  }
+
+  // -- files -------------------------------------------------------------------
+
+  /**
+   * Uploads a chat file in <=4MiB sequential chunks and returns its receiptId
+   * (then usable as ContentBlock.File). Protocol (verified in chat-files.js):
+   * POST {base}/fs/upload?chatSessionId&fileName&uploadId=<32hex>&size&offset
+   * with raw bytes (application/octet-stream). Intermediate replies are
+   * {ok:true, offset:<next>}; the final reply is
+   * {ok:true, value:{receiptId, file:{bytes}}} and is validated before return.
+   * [open] is invoked once; the stream is read sequentially and closed.
+   */
+  suspend fun uploadChatFile(
+    sessionId: String,
+    fileName: String,
+    sizeBytes: Long,
+    open: () -> InputStream,
+  ): String = withContext(Dispatchers.IO) {
+    require(sizeBytes >= 0) { "sizeBytes must be >= 0" }
+    val uploadId = randomHex32()
+    open().use { input -> uploadChunks(input, sessionId, fileName, sizeBytes, uploadId) }
+  }
+
+  private suspend fun uploadChunks(
+    input: InputStream,
+    sessionId: String,
+    fileName: String,
+    sizeBytes: Long,
+    uploadId: String,
+  ): String {
+    var offset = 0L
+    while (true) {
+        val end = minOf(offset + UPLOAD_CHUNK_BYTES, sizeBytes)
+        val chunkLen = (end - offset).toInt()
+        val chunk = ByteArray(chunkLen)
+        var read = 0
+        while (read < chunkLen) {
+          val n = input.read(chunk, read, chunkLen - read)
+          if (n < 0) throw IOException("Upload stream ended early at $read/$chunkLen bytes")
+          read += n
+        }
+        val url = buildString {
+          append(base).append("/fs/upload")
+          append("?chatSessionId=").append(enc(sessionId))
+          append("&fileName=").append(enc(fileName))
+          append("&uploadId=").append(uploadId)
+          append("&size=").append(sizeBytes)
+          append("&offset=").append(offset)
+        }
+        val request = Request.Builder()
+          .url(url)
+          .headers(authHeaders(token, clientId))
+          .header("Content-Type", "application/octet-stream")
+          .post(chunk.toRequestBody("application/octet-stream".toMediaType()))
+          .build()
+        val (status, respBody) = executeCall(request, timeoutMs = 120_000)
+        val obj = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
+        when {
+          status == 401 || status == 403 ->
+            throw GatewayException(code = "AUTH", httpStatus = status, message = "Upload not permitted (HTTP $status)")
+          status !in 200..299 ->
+            throw GatewayException(code = "http-$status", httpStatus = status, message = "Upload failed: HTTP $status")
+          obj == null || obj.bool("ok") != true ->
+            throw GatewayException(code = "upload-rejected", httpStatus = status, message = "Host did not accept the file")
+          end < sizeBytes -> {
+            val next = obj.lng("offset")
+            if (next != end) {
+              throw GatewayException(code = "upload-offset-mismatch", httpStatus = status, message = "Upload offset mismatch: expected $end, got $next")
+            }
+            offset = end
+          }
+          else -> {
+            val value = obj.obj("value")
+            val receiptId = value?.str("receiptId")
+            val fileBytes = value?.obj("file")?.lng("bytes")
+            if (receiptId.isNullOrBlank() || !RECEIPT_ID_REGEX.matches(receiptId)) {
+              throw GatewayException(code = "bad-receipt", httpStatus = status, message = "Invalid upload receipt")
+            }
+            if (fileBytes != null && fileBytes != sizeBytes) {
+              throw GatewayException(code = "upload-size-mismatch", httpStatus = status, message = "Uploaded size mismatch")
+            }
+            return receiptId
+          }
+        }
+    }
+  }
+
+  /**
+   * Fetches inline base64 for a stored attachment via session.attachment.
+   * The whole [ref] is echoed (the gateway validates it). Returns null on
+   * any failure (including malformed attachment ids) — never throws.
+   */
+  suspend fun attachmentBase64(sessionId: String, ref: AttachmentRef): String? {
+    if (!ATTACHMENT_ID_REGEX.matches(ref.attachmentId)) return null
+    val attachment = buildJsonObject {
+      put("attachmentId", ref.attachmentId)
+      ref.mediaType?.let { put("mediaType", it) }
+      ref.bytes?.let { put("bytes", it) }
+      ref.width?.let { put("width", it) }
+      ref.height?.let { put("height", it) }
+      if (!ref.name.isNullOrBlank()) put("name", ref.name)
+    }
+    val value = try {
+      rpc("session.attachment", buildJsonObject {
+        put("sessionId", sessionId)
+        put("attachment", attachment)
+      }, timeoutMs = 120_000)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      return null
+    }
+    return (value as? JsonObject)?.str("data")
+  }
+
+  // -- realtime ----------------------------------------------------------------
+
+  /**
+   * Merged mux+host realtime stream with reconnect and poll fallback.
+   *
+   * Per channel: fetch a fresh WS ticket and connect; on socket failure
+   * reconnect with 1.5s*2^n backoff (cap 60s, +/-20% jitter). When tickets
+   * are unsupported (404/405/501) or WS fails repeatedly (3+ failures over
+   * >=10s, mirroring the web client's fallback rule), that channel
+   * permanently falls back to long-poll ([PollClient]) for this flow.
+   * Frames are classified via [classifyFrame]; poll `reset` pages re-deliver
+   * baselines — reload authoritative history on reconnect/reset if needed.
+   */
+  fun realtimeEvents(): Flow<RealtimeFrame> = callbackFlow {
+    val emitFrame: (RawFrame) -> Unit = { raw -> trySend(classifyFrame(raw.rpcId, raw.payload)) }
+
+    suspend fun runChannel(kind: String, emit: (RawFrame) -> Unit) {
+      var attempt = 0
+      var failures = 0
+      var firstFailureAt = 0L
+      var usePoll = false
+      while (currentCoroutineContext().isActive) {
+        if (usePoll) {
+          pollClient.frames(kind).collect { raw -> emit(raw) }
+          return@runChannel
+        }
+        when (val ticket = wsClient.fetchTicket()) {
+          is TicketResult.Unsupported -> usePoll = true
+          is TicketResult.Failed -> {
+            val now = System.currentTimeMillis()
+            if (failures == 0) firstFailureAt = now
+            failures++
+            if (failures >= 3 && now - firstFailureAt >= 10_000L) usePoll = true
+            else delay(backoffDelayMs(attempt++, Random.nextDouble()))
+          }
+          is TicketResult.Ok -> {
+            try {
+              wsClient.connect(kind, ticket.ticket).collect { raw ->
+                failures = 0
+                firstFailureAt = 0L
+                attempt = 0
+                emit(raw)
+              }
+              // Clean close: back off briefly, then reconnect.
+              delay(backoffDelayMs(attempt++, Random.nextDouble()))
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              val now = System.currentTimeMillis()
+              if (failures == 0) firstFailureAt = now
+              failures++
+              if (failures >= 3 && now - firstFailureAt >= 10_000L) usePoll = true
+              else delay(backoffDelayMs(attempt++, Random.nextDouble()))
+            }
+          }
+        }
+      }
+    }
+    val job1 = launch(Dispatchers.IO) { runChannel("mux", emitFrame) }
+    val job2 = launch(Dispatchers.IO) { runChannel("host", emitFrame) }
+    awaitClose {
+      job1.cancel()
+      job2.cancel()
+    }
+  }.flowOn(Dispatchers.IO)
+
+  // -- RPC / HTTP plumbing -----------------------------------------------------
+
+  private suspend fun rpc(method: String, payload: JsonObject, timeoutMs: Long = 45_000): JsonElement {
+    val rpcId = newUuid()
+    val body = buildJsonObject {
+      put("type", "client-request")
+      put("rpcId", rpcId)
+      put("method", method)
+      put("payload", payload)
+    }
+    val (status, respBody) = httpPostJson("$base/api/$method", body, timeoutMs)
+    if (status == 401) throw GatewayException(code = "AUTH", httpStatus = 401, message = "Unauthorized")
+    if (status !in 200..299) {
+      throw GatewayException(code = "http-$status", httpStatus = status, message = "RPC $method failed: HTTP $status")
+    }
+    val full = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-rpc-response", httpStatus = status, message = "Invalid RPC response for $method")
+    val result = full["result"] as? JsonObject
+      ?: throw GatewayException(code = "bad-rpc-response", httpStatus = status, message = "RPC response for $method has no result")
+    if (result.bool("ok") != true) {
+      val error = result.obj("error")
+      throw GatewayException(
+        code = error?.str("code"),
+        httpStatus = status,
+        message = error?.str("message") ?: "RPC $method rejected",
+      )
+    }
+    return result["value"] ?: JsonNull
+  }
+
+  private suspend fun httpGet(url: String, timeoutMs: Long): Pair<Int, String> {
+    val request = Request.Builder()
+      .url(url)
+      .headers(authHeaders(token, clientId))
+      .get()
+      .build()
+    return executeCall(request, timeoutMs)
+  }
+
+  private suspend fun httpPostJson(url: String, body: JsonObject, timeoutMs: Long): Pair<Int, String> {
+    val request = Request.Builder()
+      .url(url)
+      .headers(authHeaders(token, clientId, json = true))
+      .post(body.toString().toRequestBody("application/json".toMediaType()))
+      .build()
+    return executeCall(request, timeoutMs)
+  }
+
+  /** Executes [request] asynchronously with a per-call timeout; cancellation cancels the call. Returns (status, body). */
+  private suspend fun executeCall(request: Request, timeoutMs: Long): Pair<Int, String> =
+    suspendCancellableCoroutine { cont ->
+      val call = httpClient.newCall(request)
+      call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+      cont.invokeOnCancellation { call.cancel() }
+      call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          if (cont.isActive) cont.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          try {
+            val pair = response.use { it.code to (it.body?.string() ?: "") }
+            if (cont.isActive) cont.resume(pair)
+          } catch (e: Exception) {
+            if (cont.isActive) cont.resumeWithException(e)
+          }
+        }
+      })
+    }
+
+  private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
+  companion object {
+    /** Per-chunk upload cap (4 MiB), matching the web client's chunk size. */
+    const val UPLOAD_CHUNK_BYTES: Long = 4L * 1024L * 1024L
+
+    private val RECEIPT_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,128}$")
+    private val ATTACHMENT_ID_REGEX = Regex("^(?:sha256:)?[a-f0-9]{64}$")
+  }
+}

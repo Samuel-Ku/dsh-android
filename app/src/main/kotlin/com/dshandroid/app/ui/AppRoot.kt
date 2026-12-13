@@ -1,0 +1,172 @@
+package com.dshandroid.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dshandroid.app.ui.chat.ChatScreen
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun AppRoot(vm: AppViewModel = viewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val current = state.currentSessionId
+    when {
+        state.config == null -> ConnectScreen(state = state, onConnect = { base, token -> vm.connect(base, token) })
+        current != null -> ChatScreen(state = state, vm = vm, onBack = { vm.closeSession() })
+        else -> SessionsScreen(state = state, vm = vm)
+    }
+}
+
+@Composable
+private fun ConnectScreen(state: AppUiState, onConnect: (String, String) -> Unit) {
+    var base by remember { mutableStateOf("http://192.168.1.10:8787") }
+    var token by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("DSH Android", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Connect to your DSH Remote gateway. The gateway runs on your PC " +
+                "(dsh-Remote) and usually listens on port 8787. Use the same token as in the web app.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        OutlinedTextField(value = base, onValueChange = { base = it }, label = { Text("Gateway URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (state.connectError != null) Text(state.connectError, color = MaterialTheme.colorScheme.error)
+        Button(
+            onClick = { onConnect(base, token) },
+            enabled = !state.connecting && base.isNotBlank() && token.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (state.connecting) "Connecting…" else "Connect") }
+        if (state.connecting) CircularProgressIndicator()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
+    var disconnectConfirm by remember { mutableStateOf(false) }
+    var createOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.refreshWorkspaces() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("DSH Android") },
+                actions = {
+                    TextButton(onClick = { createOpen = true }) { Text("＋ New") }
+                    TextButton(onClick = { vm.refreshSessions() }) { Text("↻") }
+                    TextButton(onClick = { disconnectConfirm = true }) { Text("⚙") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            state.config?.let { cfg ->
+                Text(cfg.baseUrl, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+            if (state.sessionsError != null) {
+                Text(state.sessionsError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            if (state.sessionsLoading && state.sessions.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (state.sessions.isEmpty()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("No sessions yet.")
+                    Button(onClick = { createOpen = true }, modifier = Modifier.padding(top = 8.dp)) { Text("Create session") }
+                }
+            } else {
+                LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.sessions, key = { it.sessionId }, contentType = { "session" }) { session ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(session.sessionId) }) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
+                                    Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
+                                }
+                                val whenText = remember(session.updatedAt, session.createdAt) {
+                                    formatTime(maxOf(session.updatedAt, session.createdAt))
+                                }
+                                Text(
+                                    listOfNotNull(whenText, session.cwd?.takeIf { it.isNotBlank() }).joinToString("  •  "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (disconnectConfirm) {
+        AlertDialog(
+            onDismissRequest = { disconnectConfirm = false },
+            title = { Text("Gateway") },
+            text = { Text("Disconnect and forget the saved token on this device?") },
+            confirmButton = { TextButton(onClick = { disconnectConfirm = false; vm.disconnect() }) { Text("Disconnect") } },
+            dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text("Cancel") } },
+        )
+    }
+    if (createOpen) {
+        AlertDialog(
+            onDismissRequest = { createOpen = false },
+            title = { Text("New session") },
+            text = {
+                Column {
+                    if (state.workspaces.isEmpty()) {
+                        Text("Your default workspace will be used.")
+                    } else {
+                        state.workspaces.forEach { ws ->
+                            TextButton(onClick = { createOpen = false; vm.createSession(ws.workspaceId) }) {
+                                Text(ws.path, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (state.workspaces.isEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null) }) { Text("Create") }
+                else TextButton(onClick = { createOpen = false }) { Text("Cancel") }
+            },
+            dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null) }) { Text("Default workspace") } },
+        )
+    }
+}
+
+private fun formatTime(ms: Long): String? {
+    if (ms <= 0) return null
+    return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+}
