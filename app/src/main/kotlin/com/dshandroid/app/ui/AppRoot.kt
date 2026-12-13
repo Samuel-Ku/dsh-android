@@ -55,7 +55,7 @@ private fun ConnectScreen(state: AppUiState, onConnect: (String, String) -> Unit
     var base by remember { mutableStateOf("http://192.168.1.10:8787") }
     var token by remember { mutableStateOf("") }
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("DSH Android", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
