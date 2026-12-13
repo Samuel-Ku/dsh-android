@@ -1,13 +1,20 @@
 package com.dshandroid.app.ui.chat
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -240,12 +247,70 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
         "table" -> {
             val columns = n.gArr("columns").ifEmpty { n.gArr("headers") }.map { it.toString().trim('"') }
             val rows = n.gArr("rows").ifEmpty { n.gArr("data") }
+            val types = n.gArr("types").map { it.toString().trim('"') }
             Column {
                 if (columns.isNotEmpty()) Text(columns.joinToString(" | "), fontWeight = FontWeight.Bold, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                rows.take(50).forEach { row ->
-                    val cells = (row as? kotlinx.serialization.json.JsonArray)?.toList()
-                        ?.joinToString(" | ") { it.toString().trim('"') } ?: row.toString().trim('"')
-                    Text(cells, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                rows.take(50).forEachIndexed { rowIdx, row ->
+                    val cells = (row as? kotlinx.serialization.json.JsonArray)?.toList() ?: emptyList()
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        cells.forEachIndexed { colIdx, cell ->
+                            GenUiTableCell(cell, types.getOrNull(colIdx), rowIdx, fg)
+                        }
+                    }
+                }
+                if (n.gStr("total") != null || (n["total"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull == "true") {
+                    val totals = columns.indices.map { j ->
+                        if (j == 0) "Total" else {
+                            val sum = rows.sumOf { r ->
+                                ((r as? kotlinx.serialization.json.JsonArray)?.getOrNull(j) as? kotlinx.serialization.json.JsonPrimitive)
+                                    ?.let { it.doubleOrNull ?: it.content.replace(",", "").trim().toDoubleOrNull() } ?: 0.0
+                            }
+                            if (sum == 0.0) "" else sum.toString()
+                        }
+                    }
+                    Text(totals.joinToString(" | "), fontWeight = FontWeight.Bold, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                }
+            }
+        }
+        "tabs" -> {
+            val tabs = n.gArr("tabs")
+            var selected by remember(n.toString()) { mutableStateOf(0) }
+            Column {
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                    tabs.forEachIndexed { i, tabEl ->
+                        val tab = tabEl as? kotlinx.serialization.json.JsonObject
+                        val label = tab?.gStr("label") ?: "Tab ${i + 1}"
+                        TextButton(onClick = { selected = i }) { Text(if (i == selected) "● $label" else label) }
+                    }
+                }
+                val current = tabs.getOrNull(selected) as? kotlinx.serialization.json.JsonObject
+                val content = current?.gArr("items")?.ifEmpty { current.gArr("content") } ?: emptyList()
+                content.forEach { GenUiNode(it, fg, depth + 1, budget) }
+            }
+        }
+        "accordion" -> {
+            var expanded by remember(n.toString()) { mutableStateOf<Set<Int>>(setOf(0)) }
+            Column {
+                n.gArr("items").take(30).forEachIndexed { i, itemEl ->
+                    val item = itemEl as? kotlinx.serialization.json.JsonObject
+                    val title = item?.gStr("title") ?: "Section ${i + 1}"
+                    TextButton(onClick = { expanded = if (i in expanded) expanded - i else expanded + i }) {
+                        Text(if (i in expanded) "▾ $title" else "▸ $title")
+                    }
+                    if (i in expanded) {
+                        item?.gArr("items")?.forEach { GenUiNode(it, fg, depth + 1, budget) }
+                    }
+                }
+            }
+        }
+        "compare" -> {
+            Column {
+                n.gStr("title")?.let { Text(it, fontWeight = FontWeight.Bold, color = fg) }
+                listOf("before" to "Before", "after" to "After").forEach { (key, defaultLabel) ->
+                    val panel = n[key] as? kotlinx.serialization.json.JsonObject
+                    val label = panel?.gStr("label") ?: defaultLabel
+                    Text("$label: [image unavailable in preview]", color = fg, style = MaterialTheme.typography.bodySmall)
+                    panel?.gStr("caption")?.let { Text(it, color = fg, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
@@ -262,6 +327,63 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
             if (fallback != null) Text(fallback, color = fg, style = MaterialTheme.typography.bodyMedium)
             else Text("Unsupported: ${n.gStr("type") ?: "block"}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun GenUiTableCell(cell: kotlinx.serialization.json.JsonElement, type: String?, index: Int, fg: Color) {
+    val raw = cell.toString().trim('"')
+    val num = (cell as? kotlinx.serialization.json.JsonPrimitive)?.let {
+        it.doubleOrNull ?: it.content.trim().removeSuffix("%").replace(",", "").toDoubleOrNull()
+    }
+    when (type) {
+        "index" -> Text("${index + 1}", color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+        "spark" -> {
+            val values = raw.split(Regex("[\\s,;]+")).mapNotNull { it.toDoubleOrNull() }
+            if (values.size >= 2) {
+                val minV = values.min()
+                val maxV = values.max().takeIf { it > minV } ?: (minV + 1.0)
+                androidx.compose.foundation.Canvas(modifier = Modifier.width(72.dp).height(24.dp)) {
+                    val stepX = size.width / (values.size - 1).coerceAtLeast(1)
+                    val path = androidx.compose.ui.graphics.Path()
+                    values.forEachIndexed { i, v ->
+                        val x = i * stepX
+                        val y = size.height - ((v - minV) / (maxV - minV) * size.height).toFloat()
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, color = androidx.compose.ui.graphics.Color(0xFF2563EB), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
+                }
+            } else Text(raw, color = fg, style = MaterialTheme.typography.bodySmall)
+        }
+        "ring" -> if (num != null) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    progress = { (num.coerceIn(0.0, 100.0) / 100).toFloat() },
+                    modifier = Modifier.width(28.dp).height(28.dp),
+                )
+                Text(raw, color = fg, style = MaterialTheme.typography.bodySmall)
+            }
+        } else Text(raw, color = fg, style = MaterialTheme.typography.bodySmall)
+        "bar" -> if (num != null) {
+            Column {
+                Text(raw, color = fg, style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (num.coerceIn(0.0, 100.0) / 100).toFloat() },
+                    modifier = Modifier.width(72.dp),
+                )
+            }
+        } else Text(raw, color = fg, style = MaterialTheme.typography.bodySmall)
+        "badge" -> Text(raw, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+        "delta" -> Text(
+            raw,
+            color = when {
+                num != null && num > 0 -> MaterialTheme.colorScheme.primary
+                num != null && num < 0 -> MaterialTheme.colorScheme.error
+                else -> fg
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        else -> Text(raw, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
     }
 }
 
@@ -285,14 +407,58 @@ private fun GenUiChart(n: kotlinx.serialization.json.JsonObject, fg: Color) {
             Text("No chart data", color = fg, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        if (kind == "bars") {
-            val maxV = data.maxOf { kotlin.math.abs(it.second) }.takeIf { it > 0 } ?: 1.0
-            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(120.dp)) {
-                val barW = size.width / data.size.coerceAtLeast(1)
-                val primary = androidx.compose.ui.graphics.Color(0xFF2563EB)
-                data.forEachIndexed { i, (_, v) ->
-                    val h = (kotlin.math.abs(v) / maxV * size.height).toFloat()
-                    drawRect(primary, topLeft = androidx.compose.ui.geometry.Offset(i * barW + 2f, size.height - h), size = androidx.compose.ui.geometry.Size(barW - 4f, h))
+        val palette = listOf(0xFF2563EB, 0xFF059669, 0xFFD97706, 0xFFDB2777, 0xFF7C3AED, 0xFF0891B2)
+            .map { androidx.compose.ui.graphics.Color(it) }
+        when (kind) {
+            "line" -> {
+                val minV = data.minOf { it.second }
+                val maxV = data.maxOf { it.second }.takeIf { it > minV } ?: (minV + 1.0)
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(120.dp)) {
+                    val stepX = size.width / (data.size - 1).coerceAtLeast(1)
+                    val path = androidx.compose.ui.graphics.Path()
+                    data.forEachIndexed { i, (_, v) ->
+                        val x = i * stepX
+                        val y = size.height - ((v - minV) / (maxV - minV) * size.height).toFloat()
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, color = palette[0], style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5f))
+                    data.forEachIndexed { i, (_, v) ->
+                        val x = i * stepX
+                        val y = size.height - ((v - minV) / (maxV - minV) * size.height).toFloat()
+                        drawCircle(palette[0], radius = 6f, center = androidx.compose.ui.geometry.Offset(x, y))
+                    }
+                }
+            }
+            "donut" -> {
+                val total = data.sumOf { kotlin.math.abs(it.second) }.takeIf { it > 0 } ?: 1.0
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(160.dp)) {
+                    var start = -90f
+                    val d = minOf(size.width, size.height) * 0.9f
+                    val topLeft = androidx.compose.ui.geometry.Offset((size.width - d) / 2, (size.height - d) / 2)
+                    data.forEachIndexed { i, (_, v) ->
+                        val sweep = (kotlin.math.abs(v) / total * 360).toFloat()
+                        drawArc(
+                            color = palette[i % palette.size],
+                            startAngle = start,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = androidx.compose.ui.geometry.Size(d, d),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 36f),
+                        )
+                        start += sweep
+                    }
+                }
+                Text("Total: ${data.sumOf { it.second }}", color = fg, style = MaterialTheme.typography.bodySmall)
+            }
+            else -> {
+                val maxV = data.maxOf { kotlin.math.abs(it.second) }.takeIf { it > 0 } ?: 1.0
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(120.dp)) {
+                    val barW = size.width / data.size.coerceAtLeast(1)
+                    data.forEachIndexed { i, (_, v) ->
+                        val h = (kotlin.math.abs(v) / maxV * size.height).toFloat()
+                        drawRect(palette[0], topLeft = androidx.compose.ui.geometry.Offset(i * barW + 2f, size.height - h), size = androidx.compose.ui.geometry.Size(barW - 4f, h))
+                    }
                 }
             }
         }

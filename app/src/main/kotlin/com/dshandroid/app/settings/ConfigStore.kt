@@ -48,6 +48,14 @@ class ConfigStore(context: Context) {
         get() = prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
         set(value) { prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, value).apply() }
 
+    var seenAnnouncements: Set<String>
+        get() = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, emptySet())?.toSet() ?: emptySet()
+        set(value) { prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, value).apply() }
+
+    var votedAnnouncements: Set<String>
+        get() = prefs.getStringSet(KEY_VOTED_ANNOUNCEMENTS, emptySet())?.toSet() ?: emptySet()
+        set(value) { prefs.edit().putStringSet(KEY_VOTED_ANNOUNCEMENTS, value).apply() }
+
     fun clear() {
         prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).apply()
     }
@@ -59,5 +67,7 @@ class ConfigStore(context: Context) {
         const val KEY_INBOX_KEY = "inbox_key"
         const val KEY_ONBOARDING_SEEN = "onboarding_seen"
         const val KEY_THEME_SEED = "theme_seed"
+        const val KEY_SEEN_ANNOUNCEMENTS = "seen_announcements"
+        const val KEY_VOTED_ANNOUNCEMENTS = "voted_announcements"
     }
 }

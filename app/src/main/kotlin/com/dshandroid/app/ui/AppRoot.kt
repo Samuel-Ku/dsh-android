@@ -206,6 +206,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var diagOpen by remember { mutableStateOf(false) }
     var profilesOpen by remember { mutableStateOf(false) }
     var addProfileOpen by remember { mutableStateOf(false) }
+    var annOpen by remember { mutableStateOf(false) }
     var relayProfile by remember { mutableStateOf<com.dshandroid.app.ui.chat.ProfileRow?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
@@ -352,6 +353,10 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { vm.refreshDiagnostics(); diagOpen = true }) { Text("Diagnostics…") }
                     TextButton(onClick = { profilesOpen = true }) { Text("Gateways…") }
                     TextButton(onClick = { addProfileOpen = true }) { Text("Add gateway…") }
+                    val unseen = state.announcements.count { it.id !in state.annSeenIds }
+                    TextButton(onClick = { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true }) {
+                        Text(if (unseen > 0) "Announcements ($unseen new)" else "Announcements")
+                    }
                     Text(
                         "Disconnect and forget the saved token on this device?",
                         style = MaterialTheme.typography.bodySmall,
@@ -464,6 +469,23 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { relayProfile = null }) { Text("Cancel") } },
+        )
+    }
+    if (annOpen) {
+        com.dshandroid.app.ui.chat.AnnouncementsSheet(
+            announcements = state.announcements,
+            votedIds = state.annVotedIds,
+            loading = state.announcementsLoading,
+            error = state.announcementsError,
+            submitting = state.annSubmitting,
+            onSubmitVote = { ann, answers -> vm.submitAnnouncementVote(ann, answers) },
+            onOpenUrl = { url ->
+                runCatching {
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }
+            },
+            onRefresh = { vm.loadAnnouncements() },
+            onDismiss = { annOpen = false },
         )
     }
     if (addProfileOpen) {

@@ -131,6 +131,12 @@ data class AppUiState(
     val hostStats: List<com.dshandroid.app.data.HostDayStat> = emptyList(),
     val scheduleSaving: Boolean = false,
     val scheduleFeedback: String? = null,
+    val announcements: List<com.dshandroid.app.data.Announcement> = emptyList(),
+    val announcementsLoading: Boolean = false,
+    val announcementsError: String? = null,
+    val annSeenIds: Set<String> = emptySet(),
+    val annVotedIds: Set<String> = emptySet(),
+    val annSubmitting: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -155,7 +161,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
 
     init {
-        _state.update { it.copy(onboardingSeen = store.onboardingSeen, themeSeed = store.themeSeed) }
+        _state.update {
+            it.copy(
+                onboardingSeen = store.onboardingSeen, themeSeed = store.themeSeed,
+                annSeenIds = store.seenAnnouncements, annVotedIds = store.votedAnnouncements,
+            )
+        }
         _state.value.config?.let { startClient(it, connectFlow = true) }
         viewModelScope.launch(Dispatchers.IO) {
             var profiles = profilesStore.load()
@@ -255,6 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         client = c
         opsExecutor = c.operationsExecutor(opsJournal)
         refreshPendingOps()
+        loadAnnouncements()
         flushOutbox()
         com.dshandroid.app.notify.CatchUpWorker.schedulePeriodic(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
@@ -1377,6 +1389,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadSchedules()
             } catch (e: Exception) {
                 _state.update { it.copy(schedulesError = e.message) }
+            }
+        }
+    }
+
+    // ---------- announcements ----------
+
+    fun loadAnnouncements() {
+        val c = client ?: return
+        _state.update { it.copy(announcementsLoading = true, announcementsError = null) }
+        viewModelScope.launch {
+            runCatching { c.fetchAnnouncements() }
+                .onSuccess { list ->
+                    _state.update { it.copy(announcements = list, announcementsLoading = false) }
+                }
+                .onFailure { e -> _state.update { it.copy(announcementsLoading = false, announcementsError = e.message) } }
+        }
+    }
+
+    fun markAnnouncementsSeen() {
+        val seen = _state.value.annSeenIds + _state.value.announcements.map { it.id }
+        store.seenAnnouncements = seen
+        _state.update { it.copy(annSeenIds = seen) }
+    }
+
+    fun submitAnnouncementVote(
+        announcement: com.dshandroid.app.data.Announcement,
+        answers: List<com.dshandroid.app.data.AnnAnswer>,
+    ) {
+        val c = client ?: return
+        val poll = announcement.poll ?: return
+        _state.update { it.copy(annSubmitting = true, announcementsError = null) }
+        viewModelScope.launch {
+            try {
+                val version = runCatching {
+                    getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName
+                }.getOrNull() ?: "dev"
+                c.submitAnnouncementVote(announcement.id, poll.id, poll.legacy, answers, version ?: "dev")
+                val voted = _state.value.annVotedIds + announcement.id
+                store.votedAnnouncements = voted
+                _state.update { it.copy(annVotedIds = voted, annSubmitting = false) }
+            } catch (e: Exception) {
+                _state.update { it.copy(annSubmitting = false, announcementsError = e.message ?: "Vote failed") }
             }
         }
     }

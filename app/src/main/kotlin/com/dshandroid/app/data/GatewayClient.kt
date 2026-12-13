@@ -658,6 +658,78 @@ class GatewayClient(
       ?: throw GatewayException(code = "bad-schedule-response", message = "$method response has no task id")
   }
 
+  // -- Batch 7e: announcements ------------------------------------------------------
+
+  override suspend fun fetchAnnouncements(): List<Announcement> {
+    val (status, body) = httpGet("$base/announcements.json", timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("announcements", status, body)
+    if (body.length > 512 * 1024) return emptyList()
+    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+    return parseAnnouncements(parsed, base, System.currentTimeMillis())
+  }
+
+  override suspend fun submitAnnouncementVote(
+    announcementId: String,
+    pollId: String,
+    pollLegacy: Boolean,
+    answers: List<AnnAnswer>,
+    appVersion: String,
+  ): Boolean {
+    // Strict validation when the poll is fetchable (the common case: the UI
+    // just rendered it); light encode from the raw answers otherwise so a
+    // vote never fails merely because the listing could not be re-fetched.
+    val poll = try {
+      fetchAnnouncements().firstOrNull { it.id == announcementId }
+        ?.poll?.takeIf { it.id == pollId }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      null
+    }
+    val answer: JsonObject = if (poll != null) {
+      validateAnnouncementAnswer(poll, answers)
+    } else {
+      lightAnnouncementAnswer(pollLegacy, answers)
+    }
+    val message = announcementPollMessage(announcementId, pollId, answer)
+      ?: throw IllegalArgumentException("Answers too long")
+    val body = buildJsonObject {
+      put("type", "poll")
+      put("message", message)
+      put("announcementId", announcementId)
+      put("pollId", pollId)
+      for ((k, v) in answer) put(k, v)
+      put("appVersion", appVersion)
+    }
+    val (status, respBody) = httpPostJson("$base/feedback", body, timeoutMs = 15_000)
+    if (status !in 200..299) throw httpError("announcement vote", status, respBody)
+    return true
+  }
+
+  /** Encode-only answer shaping when no poll schema is available client-side. */
+  private fun lightAnnouncementAnswer(pollLegacy: Boolean, answers: List<AnnAnswer>): JsonObject {
+    if (pollLegacy) {
+      val opt = answers.firstOrNull()?.optionIds?.firstOrNull()
+        ?: throw IllegalArgumentException("answer required")
+      return buildJsonObject { put("optionId", opt) }
+    }
+    if (answers.isEmpty()) throw IllegalArgumentException("answer required")
+    return buildJsonObject {
+      put("answers", buildJsonArray {
+        for (a in answers) {
+          add(buildJsonObject {
+            put("questionId", a.questionId)
+            if (a.optionIds.isNotEmpty()) {
+              put("optionIds", buildJsonArray { for (id in a.optionIds) add(JsonPrimitive(id)) })
+            }
+            val t = a.text.trim()
+            if (t.isNotEmpty()) put("text", t)
+          })
+        }
+      })
+    }
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**

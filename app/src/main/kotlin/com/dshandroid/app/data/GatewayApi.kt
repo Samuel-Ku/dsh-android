@@ -212,4 +212,25 @@ interface GatewayApi {
 
   /** schedule.run now; result must carry an id. */
   suspend fun scheduleRun(id: String)
+
+  // -- Batch 7e: announcements ------------------------------------------------------
+
+  /**
+   * GET /announcements.json. HTTP errors throw [GatewayException];
+   * oversized (>512KiB) or malformed bodies yield an empty list.
+   */
+  suspend fun fetchAnnouncements(): List<Announcement>
+
+  /**
+   * Submits a poll vote to /feedback. Validates against the fetched poll when
+   * available (light encode otherwise); "Answers too long" when the encoded
+   * message exceeds 2000 chars. True on HTTP 2xx, throws otherwise.
+   */
+  suspend fun submitAnnouncementVote(
+    announcementId: String,
+    pollId: String,
+    pollLegacy: Boolean,
+    answers: List<AnnAnswer>,
+    appVersion: String,
+  ): Boolean
 }
