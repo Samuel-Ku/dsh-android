@@ -982,7 +982,16 @@ class GatewayClient(
       var usePoll = false
       while (currentCoroutineContext().isActive) {
         if (usePoll) {
-          pollClient.frames(kind).collect { raw -> emit(raw) }
+          try {
+            pollClient.frames(kind).collect { raw -> emit(raw) }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            // Poll transport/downstream failure: back off and resume polling
+            // from the retained cursor instead of killing this channel.
+            delay(backoffDelayMs(attempt++, Random.nextDouble()))
+            continue
+          }
           return@runChannel
         }
         when (val ticket = wsClient.fetchTicket()) {

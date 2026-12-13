@@ -297,9 +297,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(realtimeConnected = true, realtimeLastFrameAt = System.currentTimeMillis()) }
                     onFrame(frame)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                // Realtime is best-effort (poll fallback inside the client);
+                // never surface its transient failures over the sessions RPC,
+                // which is the source of truth for the list.
                 _state.update { it.copy(realtimeConnected = false) }
-                if (connectFlow) _state.update { it.copy(sessionsError = e.message) }
             }
         }
     }
@@ -311,7 +315,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sessionsLoading = true, sessionsError = null) }
         viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { c.listSessions() }
+                val list = try {
+                    withContext(Dispatchers.IO) { c.listSessions() }
+                } catch (e: Exception) {
+                    // Transient attach races (e.g. "already connected" while a
+                    // realtime channel settles) succeed on one quick retry.
+                    kotlinx.coroutines.delay(900)
+                    withContext(Dispatchers.IO) { c.listSessions() }
+                }
                 val visible = list.filter { !it.blank && it.origin != "subagent" }
                     .sortedByDescending { maxOf(it.createdAt, it.updatedAt) }
                 withContext(Dispatchers.IO) { cache.saveSessions(visible) }
