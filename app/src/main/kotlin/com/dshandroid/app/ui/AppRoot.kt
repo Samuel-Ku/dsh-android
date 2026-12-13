@@ -399,6 +399,16 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 state.plugins.any { it.enabled },
             ),
             com.dshandroid.app.ui.chat.DiagRow(
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.admin_relay_status),
+                state.relayStatusText ?: "?",
+                state.relayStatusText != null,
+            ),
+            com.dshandroid.app.ui.chat.DiagRow(
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.admin_dsh_info),
+                state.dshAdminText ?: "?",
+                state.dshAdminText != null,
+            ),
+            com.dshandroid.app.ui.chat.DiagRow(
                 "Host cost (7d)",
                 state.hostStats.mapNotNull { it.costText?.toDoubleOrNull() }.takeIf { it.isNotEmpty() }
                     ?.sum()?.let { "%.4f".format(it) } ?: "?",
@@ -406,7 +416,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             ),
         )
         com.dshandroid.app.ui.chat.DiagnosticsSheet(
-            title = "Diagnostics",
+            title = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_diagnostics),
             rows = rows,
             loading = state.diagLoading,
             error = null,

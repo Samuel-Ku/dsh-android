@@ -237,7 +237,7 @@ fun ProfilesSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Gateways",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_gateways),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),

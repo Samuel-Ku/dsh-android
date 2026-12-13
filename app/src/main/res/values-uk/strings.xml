@@ -40,4 +40,13 @@
     <string name="chat_menu_skills">Скіли</string>
     <string name="chat_menu_schedules">Розклади</string>
     <string name="composer_hint">Написати DSH…  (/ — команди)</string>
+
+    <string name="sheet_diagnostics">Діагностика</string>
+    <string name="sheet_gateways">Шлюзи</string>
+    <string name="sheet_announcements">Оголошення</string>
+    <string name="sheet_schedules">Розклади хоста</string>
+    <string name="sheet_turn_changes">Зміни ходу</string>
+    <string name="common_loading">Завантаження…</string>
+    <string name="admin_relay_status">Статус relay</string>
+    <string name="admin_dsh_info">Хост DSH</string>
 </resources>

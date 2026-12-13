@@ -1189,6 +1189,45 @@ fun parsePluginsState(el: JsonElement?): List<PluginInfo> {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 7h: admin-lite summary parsers (read-only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Best-effort one-line relay status: enabled/state plus device/client/route
+ * array counts, e.g. "enabled · 2 devices". Null when nothing recognizable.
+ */
+fun parseRelayStatusSummary(el: JsonObject?): String? {
+  if (el == null) return null
+  val parts = mutableListOf<String>()
+  val enabled = el.bool("enabled")
+  val state = el.str("state")?.takeIf { it.isNotBlank() } ?: el.str("status")?.takeIf { it.isNotBlank() }
+  when {
+    enabled != null -> parts += if (enabled) "enabled" else "disabled"
+    state != null -> parts += state
+  }
+  for (key in listOf("devices", "clients", "routes")) {
+    val arr = el[key] as? kotlinx.serialization.json.JsonArray ?: continue
+    parts += "${arr.size} $key"
+  }
+  return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/**
+ * Best-effort one-line DSH admin identity, e.g. "DSH 1.2.3" or "DSH Remote 2.0.0".
+ * Name from name/appName (default "DSH" when only a version is present),
+ * version from version/dshVersion (string or number). Null when neither exists.
+ */
+fun parseDshAdminSummary(el: JsonObject?): String? {
+  if (el == null) return null
+  val name = el.str("name")?.takeIf { it.isNotBlank() } ?: el.str("appName")?.takeIf { it.isNotBlank() }
+  val version = el.str("version")?.takeIf { it.isNotBlank() }
+    ?: el.str("dshVersion")?.takeIf { it.isNotBlank() }
+    ?: el.lng("version")?.toString()
+  if (name == null && version == null) return null
+  return listOfNotNull(name ?: "DSH", version).joinToString(" ")
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 

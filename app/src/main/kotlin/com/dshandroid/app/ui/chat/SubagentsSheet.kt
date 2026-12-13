@@ -84,7 +84,7 @@ fun SubagentsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Subagents",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_subagents),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),

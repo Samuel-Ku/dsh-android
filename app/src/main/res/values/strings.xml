@@ -40,4 +40,13 @@
     <string name="chat_menu_skills">Skills</string>
     <string name="chat_menu_schedules">Schedules</string>
     <string name="composer_hint">Message DSH…  (/ for commands)</string>
+
+    <string name="sheet_diagnostics">Diagnostics</string>
+    <string name="sheet_gateways">Gateways</string>
+    <string name="sheet_announcements">Announcements</string>
+    <string name="sheet_schedules">Host schedules</string>
+    <string name="sheet_turn_changes">Turn changes</string>
+    <string name="common_loading">Loading…</string>
+    <string name="admin_relay_status">Relay status</string>
+    <string name="admin_dsh_info">DSH host</string>
 </resources>

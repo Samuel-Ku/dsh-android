@@ -795,6 +795,33 @@ class ModelsTest {
     assertEquals(emptyList<PluginInfo>(), parsePluginsState(null))
   }
 
+  // -- Batch 7h: admin summary parsers -------------------------------------------
+
+  @Test fun parseRelayStatusSummaryShapes() {
+    assertEquals("enabled · 2 devices", parseRelayStatusSummary(obj("""{"enabled":true,"devices":[1,2]}""")))
+    assertEquals("disabled", parseRelayStatusSummary(obj("""{"enabled":false}""")))
+    assertEquals("active · 1 clients", parseRelayStatusSummary(obj("""{"state":"active","clients":[1]}""")))
+    assertEquals("0 devices · 3 routes", parseRelayStatusSummary(obj("""{"devices":[],"routes":[1,2,3]}""")))
+    assertEquals("running", parseRelayStatusSummary(obj("""{"status":"running"}""")))
+    assertNull(parseRelayStatusSummary(obj("""{}""")))
+    assertNull(parseRelayStatusSummary(obj("""{"foo":1}""")))
+    assertNull(parseRelayStatusSummary(null))
+    // Non-array devices field is ignored, not counted.
+    assertEquals("enabled", parseRelayStatusSummary(obj("""{"enabled":true,"devices":"many"}""")))
+  }
+
+  @Test fun parseDshAdminSummaryShapes() {
+    assertEquals("DSH 1.2.3", parseDshAdminSummary(obj("""{"version":"1.2.3"}""")))
+    assertEquals("DSH Remote 2.0.0", parseDshAdminSummary(obj("""{"name":"DSH Remote","version":"2.0.0"}""")))
+    assertEquals("Custom", parseDshAdminSummary(obj("""{"name":"Custom"}""")))
+    assertEquals("DSH 3.1", parseDshAdminSummary(obj("""{"dshVersion":"3.1"}""")))
+    assertEquals("DSH 3", parseDshAdminSummary(obj("""{"version":3}""")))
+    assertEquals("MyApp 4.0", parseDshAdminSummary(obj("""{"appName":"MyApp","version":"4.0"}""")))
+    assertNull(parseDshAdminSummary(obj("""{}""")))
+    assertNull(parseDshAdminSummary(obj("""{"other":1}""")))
+    assertNull(parseDshAdminSummary(null))
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

@@ -25,8 +25,8 @@ batch plan at the end. Line counts are reference-repo lines.
 > (read-only diagnostics instead), full i18n coverage (EN + UK connect-screen base),
 > GenUI niceties
 > (echart raw option objects) render as safe fallbacks, always-allow
-> from notification (host has no such outcome). Schedule history, session presets and
-> plugins diagnostics shipped in Batch 7f. 168 unit tests green.
+> from notification (host has no such outcome). Schedule history, session presets, plugins diagnostics (Batch 7f) and admin-lite
+> read status (Batch 7h) shipped. 170 unit tests green.
 
 ## 1. Every `public/*.js` module (62 files)
 

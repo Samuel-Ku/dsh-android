@@ -128,7 +128,7 @@ fun SkillsSheet(
           TextButton(onClick = onBack) { Text("‹ Back") }
         }
         Text(
-          text = "Skills",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_skills),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),

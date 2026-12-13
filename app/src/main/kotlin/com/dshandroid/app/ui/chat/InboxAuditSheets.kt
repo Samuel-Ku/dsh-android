@@ -102,7 +102,7 @@ fun FileInboxSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "File inbox",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_file_inbox),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
@@ -273,7 +273,7 @@ fun ApprovalHistorySheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Approval history",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_approval_history),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),

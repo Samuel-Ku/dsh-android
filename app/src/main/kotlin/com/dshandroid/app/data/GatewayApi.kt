@@ -247,4 +247,12 @@ interface GatewayApi {
 
   /** Installed plugins state from the remote plugins API. */
   suspend fun pluginsState(): List<PluginInfo>
+
+  // -- Batch 7h: admin-lite READ endpoints (no write actions, deliberate boundary) --
+
+  /** GET /admin/api/relay (fallback /remote/admin/api/relay); null on any failure. */
+  suspend fun relayAdminStatus(): JsonObject?
+
+  /** GET /admin/api/dsh (fallback /remote/admin/api/dsh); null on any failure. */
+  suspend fun dshAdminInfo(): JsonObject?
 }

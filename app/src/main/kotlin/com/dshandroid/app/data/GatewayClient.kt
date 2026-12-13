@@ -765,6 +765,37 @@ class GatewayClient(
   override suspend fun pluginsState(): List<PluginInfo> =
     parsePluginsState(remoteGet("/remote/api/plugins/state"))
 
+  // -- Batch 7h: admin-lite READ endpoints (no write actions, deliberate boundary) --
+
+  override suspend fun relayAdminStatus(): JsonObject? =
+    adminGetOrNull("/admin/api/relay", "/remote/admin/api/relay")
+
+  override suspend fun dshAdminInfo(): JsonObject? =
+    adminGetOrNull("/admin/api/dsh", "/remote/admin/api/dsh")
+
+  /**
+   * Tries [paths] in order: 404 falls through to the next path; any other
+   * failure (non-2xx, ok==false, malformed body, transport error) yields
+   * null immediately. Never throws except CancellationException.
+   */
+  private suspend fun adminGetOrNull(vararg paths: String): JsonObject? {
+    for (path in paths) {
+      val (status, body) = try {
+        httpGet("$base$path", timeoutMs = 30_000)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        return null
+      }
+      if (status == 404) continue
+      if (status !in 200..299) return null
+      val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+      if (obj.bool("ok") == false) return null
+      return obj
+    }
+    return null
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**

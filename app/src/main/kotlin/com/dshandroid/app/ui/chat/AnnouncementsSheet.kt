@@ -90,7 +90,7 @@ fun AnnouncementsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Announcements",
+          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_announcements),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),

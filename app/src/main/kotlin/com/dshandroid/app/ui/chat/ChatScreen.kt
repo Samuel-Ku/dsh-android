@@ -285,7 +285,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     if (schedulesOpen) {
         AlertDialog(
             onDismissRequest = { schedulesOpen = false },
-            title = { Text("Host schedules") },
+            title = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_schedules)) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     state.scheduleFeedback?.let { Text(it, color = MaterialTheme.colorScheme.primary) }

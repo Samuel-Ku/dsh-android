@@ -99,7 +99,7 @@ fun TurnDiffSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = turnLabel ?: "Turn changes",
+          text = turnLabel ?: androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_turn_changes),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,

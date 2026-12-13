@@ -144,6 +144,8 @@ data class AppUiState(
     val historyError: String? = null,
     val deliveryStatuses: Map<String, String> = emptyMap(),
     val plugins: List<com.dshandroid.app.data.PluginInfo> = emptyList(),
+    val relayStatusText: String? = null,
+    val dshAdminText: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -1062,6 +1064,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (cfg != null) refreshPendingOps()
                 loadHostStats()
                 loadPlugins()
+                val relayText = runCatching { c.relayAdminStatus() }.getOrNull()
+                    ?.let { com.dshandroid.app.data.parseRelayStatusSummary(it) }
+                val dshText = runCatching { c.dshAdminInfo() }.getOrNull()
+                    ?.let { com.dshandroid.app.data.parseDshAdminSummary(it) }
+                _state.update { it.copy(relayStatusText = relayText, dshAdminText = dshText) }
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
@@ -1087,6 +1094,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Current session cached events: ${s.diagCachedEvents}")
             appendLine("Pending operations: ${s.diagPendingOps}")
             appendLine("Presets: ${s.presets.size}")
+            appendLine("Relay: ${s.relayStatusText ?: "?"}")
+            appendLine("DSH host: ${s.dshAdminText ?: "?"}")
+            appendLine("Plugins: ${s.plugins.size} (${s.plugins.count { it.enabled }} enabled)")
         }
     }
 
@@ -1438,7 +1448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val version = runCatching {
                     getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName
                 }.getOrNull() ?: "dev"
-                c.submitAnnouncementVote(announcement.id, poll.id, poll.legacy, answers, version ?: "dev")
+                c.submitAnnouncementVote(announcement.id, poll.id, poll.legacy, answers, version)
                 val voted = _state.value.annVotedIds + announcement.id
                 store.votedAnnouncements = voted
                 _state.update { it.copy(annVotedIds = voted, annSubmitting = false) }
