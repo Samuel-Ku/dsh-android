@@ -218,3 +218,34 @@ Standard five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`,
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Manual QA tooling (phone)
+
+Use `scripts/qa.sh` instead of hand-rolled adb chains — it encodes the
+lessons from the manual-QA rounds:
+
+- `shot <name>` — screencap+pull into `docs/screenshots/` (the `android`
+  CLI screenshot path hits disk quota on this machine; `/tmp` writes are
+  unreliable — keep QA artifacts inside the project dir).
+- `taptext <text>` — tap by uiautomator node text instead of estimating
+  screenshot coordinates (the ×1.04 guessing loop was the single biggest
+  time sink in QA rounds).
+- `flip <Default|QA-E2EE>` — switch the active profile by rewriting the
+  store file via `run-as` (debug builds only) + relaunch.
+- `stack-up` / `stack-down` — local relay broker + TLS proxy + temp
+  gateway from preserved `.qa-relay/` state (enrollment and device
+  pairing survive restarts). Also re-sets `adb reverse` forwarding.
+- `check` — rsync to dragonborn, unit tests + debug APK + test count.
+
+Operational rules learned the hard way:
+
+- The phone is in parallel human use: verify `topResumedActivity` before
+  every tap chain, and chain relaunch+tap+screenshot in ONE bash command
+  (foreground changes between calls).
+- `adb reverse` drops on USB re-enumeration — re-set it right before use.
+- Two gateways against one DSH host cause attach/list conflicts
+  ("already connected"); prefer the live gateway for QA, isolated
+  instances only for pairing/E2EE-stack tests.
+- Reference gateway/broker code anchors live in `docs/REFERENCE-MAP.md`;
+  `AppViewModel.kt` is integration-owned and large — prefer new files and
+  small hooks over growing it.
