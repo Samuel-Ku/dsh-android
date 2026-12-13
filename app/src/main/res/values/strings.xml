@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">DSH Android</string>
+    <string name="connect_hint">Connect to your DSH Remote gateway. The gateway runs on your PC (dsh-Remote) and usually listens on port 8787. Use the same token as in the web app.</string>
+    <string name="connect_url_label">Gateway URL</string>
+    <string name="connect_token_label">Token</string>
+    <string name="connect_button">Connect</string>
+    <string name="connect_discover">Discover on Wi-Fi</string>
+    <string name="connect_scan_qr">Scan QR code</string>
 </resources>

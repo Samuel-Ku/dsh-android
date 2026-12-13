@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">DSH Android</string>
+    <string name="connect_hint">Підключіться до шлюзу DSH Remote. Шлюз працює на вашому ПК (dsh-Remote) і зазвичай слухає порт 8787. Використайте той самий токен, що й у вебзастосунку.</string>
+    <string name="connect_url_label">URL шлюзу</string>
+    <string name="connect_token_label">Токен</string>
+    <string name="connect_button">Підключитись</string>
+    <string name="connect_discover">Знайти у Wi-Fi</string>
+    <string name="connect_scan_qr">Сканувати QR-код</string>
+</resources>

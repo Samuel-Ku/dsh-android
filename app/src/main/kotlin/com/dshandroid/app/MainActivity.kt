@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestNotificationPermissionIfConfigured()
         setContent {
-            DSHAndroidTheme {
+            DSHAndroidTheme(dynamicColor = true) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     AppRoot()
                 }

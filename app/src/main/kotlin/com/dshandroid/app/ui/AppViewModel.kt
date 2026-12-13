@@ -105,6 +105,10 @@ data class AppUiState(
     val diagCachedEvents: Int = 0,
     val diagPendingOps: Int = 0,
     val diagLoading: Boolean = false,
+    val lanDiscovering: Boolean = false,
+    val lanHosts: List<com.dshandroid.app.data.lan.LanHost> = emptyList(),
+    val lanError: String? = null,
+    val lanPairing: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -949,6 +953,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Current session cached events: ${s.diagCachedEvents}")
             appendLine("Pending operations: ${s.diagPendingOps}")
             appendLine("Presets: ${s.presets.size}")
+        }
+    }
+
+    // ---------- LAN discovery / pairing ----------
+
+    fun discoverLan() {
+        if (_state.value.lanDiscovering) return
+        _state.update { it.copy(lanDiscovering = true, lanHosts = emptyList(), lanError = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val found = com.dshandroid.app.data.lan.LanDiscoveryClient(getApplication()).discover { host ->
+                    _state.update { s -> if (s.lanHosts.none { it.id == host.id }) s.copy(lanHosts = s.lanHosts + host) else s }
+                }
+                _state.update { it.copy(lanDiscovering = false, lanHosts = found) }
+            } catch (e: com.dshandroid.app.data.lan.LanDiscoveryException) {
+                _state.update { it.copy(lanDiscovering = false, lanError = e.code) }
+            } catch (e: Exception) {
+                _state.update { it.copy(lanDiscovering = false, lanError = e.message ?: "DISCOVERY_FAILED") }
+            }
+        }
+    }
+
+    fun pairLan(host: com.dshandroid.app.data.lan.LanHost, code: String) {
+        _state.update { it.copy(lanPairing = true, lanError = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val token = com.dshandroid.app.data.lan.LanDiscoveryClient(getApplication()).pair(host, code)
+                val profile = com.dshandroid.app.data.cache.GatewayProfile(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = host.name.ifBlank { host.server },
+                    baseUrl = host.server, token = token, clientId = store.clientId(),
+                )
+                val updated = profilesStore.upsert(profile)
+                profilesStore.setActiveId(profile.id)
+                _state.update { s -> s.copy(lanPairing = false, profiles = updated, activeProfileId = profile.id) }
+                withContext(Dispatchers.Main) { switchProfile(profile.id) }
+            } catch (e: Exception) {
+                _state.update { it.copy(lanPairing = false, lanError = e.message ?: "PAIRING_FAILED") }
+            }
         }
     }
 

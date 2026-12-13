@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dshandroid.app.ui.chat.ChatScreen
+import kotlinx.serialization.json.jsonObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,36 +46,131 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val current = state.currentSessionId
     when {
-        state.config == null -> ConnectScreen(state = state, onConnect = { base, token -> vm.connect(base, token) })
+        state.config == null -> ConnectScreen(state = state, vm = vm, onConnect = { base, token -> vm.connect(base, token) })
         current != null -> ChatScreen(state = state, vm = vm, onBack = { vm.closeSession() })
         else -> SessionsScreen(state = state, vm = vm)
     }
 }
 
 @Composable
-private fun ConnectScreen(state: AppUiState, onConnect: (String, String) -> Unit) {
+private fun ConnectScreen(state: AppUiState, vm: AppViewModel, onConnect: (String, String) -> Unit) {
     var base by remember { mutableStateOf("http://192.168.1.10:8787") }
     var token by remember { mutableStateOf("") }
+    var qrError by remember { mutableStateOf<String?>(null) }
+    var hostsOpen by remember { mutableStateOf(false) }
+    var pairingHost by remember { mutableStateOf<com.dshandroid.app.data.lan.LanHost?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scanner = remember {
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(
+            ctx,
+            com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build(),
+        )
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("DSH Android", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.app_name), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
-            "Connect to your DSH Remote gateway. The gateway runs on your PC " +
-                "(dsh-Remote) and usually listens on port 8787. Use the same token as in the web app.",
+            androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_hint),
             style = MaterialTheme.typography.bodyMedium,
         )
-        OutlinedTextField(value = base, onValueChange = { base = it }, label = { Text("Gateway URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = base, onValueChange = { base = it }, label = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_url_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_token_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (state.connectError != null) Text(state.connectError, color = MaterialTheme.colorScheme.error)
+        qrError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = { onConnect(base, token) },
             enabled = !state.connecting && base.isNotBlank() && token.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (state.connecting) "Connecting…" else "Connect") }
+        ) { Text(if (state.connecting) "Connecting…" else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_button)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.discoverLan(); hostsOpen = true }, enabled = !state.lanDiscovering) {
+                Text(if (state.lanDiscovering) "Searching…" else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_discover))
+            }
+            OutlinedButton(onClick = {
+                qrError = null
+                scanner.startScan()
+                    .addOnSuccessListener { barcode ->
+                        val raw = barcode.rawValue?.trim().orEmpty()
+                        val parsed = parseQrConnect(raw)
+                        if (parsed == null) {
+                            qrError = "Unrecognized QR content"
+                        } else {
+                            base = parsed.first
+                            if (parsed.second.isNotBlank()) token = parsed.second
+                        }
+                    }
+                    .addOnFailureListener { qrError = it.message ?: "Scan failed" }
+            }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_scan_qr)) }
+        }
         if (state.connecting) CircularProgressIndicator()
     }
+    if (hostsOpen) {
+        AlertDialog(
+            onDismissRequest = { hostsOpen = false },
+            title = { Text("DSH Remote hosts on Wi-Fi") },
+            text = {
+                Column {
+                    state.lanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (state.lanDiscovering) Text("Searching for 6 seconds…")
+                    if (!state.lanDiscovering && state.lanHosts.isEmpty()) Text("No hosts found. Is the gateway running on this Wi-Fi?")
+                    state.lanHosts.forEach { host ->
+                        TextButton(onClick = { hostsOpen = false; pairingHost = host }) {
+                            Text("${host.name} — ${host.server}")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { hostsOpen = false }) { Text("Close") } },
+        )
+    }
+    pairingHost?.let { host ->
+        var code by remember(host.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pairingHost = null },
+            title = { Text("Pair with ${host.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the 20-character pairing code shown by the host.")
+                    OutlinedTextField(code, { code = it }, label = { Text("Pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    state.lanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (state.lanPairing) Text("Pairing…")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { vm.pairLan(host, code); pairingHost = null },
+                    enabled = code.replace(Regex("[\\s-]"), "").length == 20 && !state.lanPairing,
+                ) { Text("Pair") }
+            },
+            dismissButton = { TextButton(onClick = { pairingHost = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** QR payloads we accept: plain gateway URL, URL with ?token=, or JSON {url|server|baseUrl, token}. */
+private fun parseQrConnect(raw: String): Pair<String, String>? {
+    if (raw.isBlank()) return null
+    if (raw.startsWith("{")) {
+        return runCatching {
+            val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject
+            fun field(vararg names: String) = names.firstNotNullOfOrNull { n ->
+                (obj[n] as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            }
+            val url = field("url", "server", "baseUrl", "base") ?: return null
+            url to (field("token") ?: "")
+        }.getOrNull()
+    }
+    if (raw.startsWith("http://") || raw.startsWith("https://")) {
+        val token = Regex("[?&]token=([^&]+)").find(raw)?.groupValues?.get(1) ?: ""
+        val clean = raw.substringBefore('?').trimEnd('/')
+        return clean to token
+    }
+    return null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
