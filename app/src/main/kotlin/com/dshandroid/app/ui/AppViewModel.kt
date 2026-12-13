@@ -11,6 +11,8 @@ import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.GatewayApi
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
+import com.dshandroid.app.data.goalRefId
+import com.dshandroid.app.data.goalRefRevision
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.SessionSummary
@@ -67,6 +69,9 @@ data class AppUiState(
     val browserEntries: List<FsEntry> = emptyList(),
     val browserLoading: Boolean = false,
     val browserError: String? = null,
+    val subagentRows: List<com.dshandroid.app.ui.chat.SubagentRow> = emptyList(),
+    val subagentsLoading: Boolean = false,
+    val subagentsError: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -239,22 +244,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val statics = listOf("help", "compact", "clear", "model", "plan", "status")
                 .map { SlashSuggestion(command = it, hint = null, source = "command") }
             val skills = runCatching {
-                val v = c.callRpc("skills.list", kotlinx.serialization.json.buildJsonObject { put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId)) })
-                parseSkillSuggestions(v)
+                c.listSkills(sessionId).map { SlashSuggestion(command = it.name, hint = it.description, source = "skill") }
             }.getOrDefault(emptyList())
             _state.update { it.copy(slashCatalog = statics + skills) }
-        }
-    }
-
-    private fun parseSkillSuggestions(v: kotlinx.serialization.json.JsonElement): List<SlashSuggestion> {
-        val obj = v as? JsonObject ?: return emptyList()
-        val arr = (obj["skills"] ?: obj["items"] ?: obj["value"]) as? kotlinx.serialization.json.JsonArray
-            ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
-            val hint = (o["description"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-            SlashSuggestion(command = name, hint = hint, source = "skill")
         }
     }
 
@@ -403,6 +395,84 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { c.respondApproval(rpcId, sessionId, approvalId, allowed) }
                 .onFailure { e -> _state.update { it.copy(chatError = e.message) } }
+        }
+    }
+
+    // ---------- session extras / subagents / goal ----------
+
+    fun forkSession(sessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.forkSession(sessionId) }
+                .onSuccess { newId -> refreshSessions(); openSession(newId) }
+                .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
+        }
+    }
+
+    fun archiveSession(sessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.archiveSession(sessionId) }
+                .onSuccess {
+                    if (_state.value.currentSessionId == sessionId) closeSession()
+                    refreshSessions()
+                }
+                .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
+        }
+    }
+
+    /** Create a workspace by path, then a session inside it (desktop parity). */
+    fun createWorkspaceAndSession(path: String) {
+        val c = client ?: return
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val ws = c.createWorkspace(clean)
+                refreshWorkspaces()
+                val id = c.createSession(workspaceId = ws.workspaceId)
+                refreshSessions()
+                openSession(id)
+            } catch (e: Exception) {
+                _state.update { it.copy(sessionsError = e.message) }
+            }
+        }
+    }
+
+    fun loadSubagents(parentSessionId: String) {
+        val c = client ?: return
+        _state.update { it.copy(subagentsLoading = true, subagentsError = null) }
+        viewModelScope.launch {
+            runCatching { c.listSubagents(parentSessionId) }
+                .onSuccess { list ->
+                    _state.update { s ->
+                        s.copy(
+                            subagentsLoading = false,
+                            subagentRows = list.map { com.dshandroid.app.ui.chat.SubagentRow(it.id, it.label, it.activity, it.completed, it.mode, it.hasChildren) },
+                        )
+                    }
+                }
+                .onFailure { e -> _state.update { it.copy(subagentsLoading = false, subagentsError = e.message) } }
+        }
+    }
+
+    fun interruptSubagent(parentSessionId: String, childSessionId: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.interruptSubagent(parentSessionId, childSessionId) }
+                .onSuccess { loadSubagents(parentSessionId) }
+                .onFailure { e -> _state.update { it.copy(subagentsError = e.message) } }
+        }
+    }
+
+    fun goalAction(action: String) {
+        val c = client ?: return
+        val s = _state.value
+        val sessionId = s.currentSessionId ?: return
+        viewModelScope.launch {
+            runCatching {
+                c.goalAction(sessionId, action, s.projections.goalRefId(), s.projections.goalRefRevision())
+            }.onFailure { e -> _state.update { it.copy(chatError = e.message) } }
         }
     }
 

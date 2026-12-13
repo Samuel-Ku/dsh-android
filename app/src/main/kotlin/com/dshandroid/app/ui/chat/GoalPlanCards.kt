@@ -83,6 +83,7 @@ fun GoalPlanCards(
     contextPressure: Double?,
     onOpenPlan: () -> Unit,
     modifier: Modifier = Modifier,
+    onGoalAction: ((String) -> Unit)? = null,
 ) {
     val hasGoal = !goalText.isNullOrBlank() || !goalPhase.isNullOrBlank()
     val hasPlan = !planTitle.isNullOrBlank() || planSteps.isNotEmpty()
@@ -95,7 +96,7 @@ fun GoalPlanCards(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (hasGoal) {
-            GoalCard(goalText = goalText, goalPhase = goalPhase)
+            GoalCard(goalText = goalText, goalPhase = goalPhase, onGoalAction = onGoalAction)
         }
         if (todos.isNotEmpty()) {
             TodosCard(todos = todos)
@@ -112,7 +113,7 @@ fun GoalPlanCards(
 }
 
 @Composable
-private fun GoalCard(goalText: String?, goalPhase: String?) {
+private fun GoalCard(goalText: String?, goalPhase: String?, onGoalAction: ((String) -> Unit)? = null) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -133,6 +134,18 @@ private fun GoalCard(goalText: String?, goalPhase: String?) {
             }
             goalText?.takeIf { it.isNotBlank() }?.let { text ->
                 Text(text = text, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (onGoalAction != null && goalPhase != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (goalPhase.equals("active", ignoreCase = true)) {
+                        TextButton(onClick = { onGoalAction("pause") }) { Text("Pause") }
+                    } else if (goalPhase.equals("paused", ignoreCase = true)) {
+                        TextButton(onClick = { onGoalAction("resume") }) { Text("Resume") }
+                    }
+                    if (!goalPhase.equals("complete", ignoreCase = true) && !goalPhase.equals("completed", ignoreCase = true)) {
+                        TextButton(onClick = { onGoalAction("complete") }) { Text("Complete") }
+                    }
+                }
             }
         }
     }

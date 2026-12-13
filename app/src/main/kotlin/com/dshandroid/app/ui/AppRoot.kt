@@ -155,6 +155,17 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                             }
                         }
                     }
+                    var newPath by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = newPath, onValueChange = { newPath = it },
+                        label = { Text("New workspace path on host") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    TextButton(
+                        onClick = { createOpen = false; vm.createWorkspaceAndSession(newPath) },
+                        enabled = newPath.isNotBlank(),
+                    ) { Text("Create workspace & session") }
                 }
             },
             confirmButton = {

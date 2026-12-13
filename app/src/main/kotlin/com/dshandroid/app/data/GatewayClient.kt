@@ -291,6 +291,68 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   /** Generic RPC passthrough returning the raw `value` element (for additive/data-driven calls). */
   override suspend fun callRpc(method: String, payload: JsonObject): JsonElement = rpc(method, payload)
 
+  // -- Batch 2 catalog/session wrappers ---------------------------------------
+
+  override suspend fun listSkills(sessionId: String): List<SkillInfo> =
+    parseSkills(rpc("skills.list", buildJsonObject { put("sessionId", sessionId) }))
+
+  override suspend fun listSubagents(parentSessionId: String): List<SubagentInfo> =
+    parseSubagents(rpc("subagent.list", buildJsonObject { put("parentSessionId", parentSessionId) }))
+
+  override suspend fun interruptSubagent(parentSessionId: String, childSessionId: String) {
+    rpc("subagent.interrupt", buildJsonObject {
+      put("parentSessionId", parentSessionId)
+      put("childSessionId", childSessionId)
+      put("mode", "continuable")
+    })
+  }
+
+  override suspend fun createWorkspace(path: String): Workspace {
+    val value = rpc("workspace.create", buildJsonObject { put("path", path) })
+    return parseWorkspaceValue(value, path)
+      ?: throw GatewayException(code = "bad-workspace-response", message = "workspace.create response has no workspace id")
+  }
+
+  override suspend fun forkSession(sessionId: String, atSeq: Long?): String {
+    val payload = buildJsonObject {
+      put("sessionId", sessionId)
+      if (atSeq != null) put("atSeq", atSeq)
+    }
+    val value = rpc("session.fork", payload)
+    return extractForkedSessionId(value)
+      ?: throw GatewayException(code = "bad-fork-response", message = "session.fork response has no new session id")
+  }
+
+  override suspend fun continueSession(sessionId: String, ending: JsonObject) {
+    rpc("session.continue", buildJsonObject {
+      put("sessionId", sessionId)
+      put("ending", ending)
+    })
+  }
+
+  override suspend fun archiveSession(sessionId: String) {
+    rpc("workspace.archiveSession", buildJsonObject { put("sessionId", sessionId) })
+  }
+
+  override suspend fun goalAction(
+    sessionId: String,
+    action: String,
+    refId: String?,
+    refRevision: Long?,
+    objective: String?,
+  ) {
+    require(action in GOAL_ACTIONS) { "Unknown goal action: $action" }
+    val payload = buildJsonObject {
+      put("sessionId", sessionId)
+      put("ref", buildJsonObject {
+        if (refId != null) put("id", refId)
+        if (refRevision != null) put("revision", refRevision)
+      })
+      if (action == "edit" && objective != null) put("objective", objective)
+    }
+    rpc("goal.$action", payload)
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
@@ -595,6 +657,8 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   companion object {
     /** Per-chunk upload cap (4 MiB), matching the web client's chunk size. */
     const val UPLOAD_CHUNK_BYTES: Long = 4L * 1024L * 1024L
+
+    private val GOAL_ACTIONS = setOf("pause", "resume", "complete", "clear", "edit")
 
     private val RECEIPT_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val ATTACHMENT_ID_REGEX = Regex("^(?:sha256:)?[a-f0-9]{64}$")

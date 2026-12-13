@@ -420,6 +420,89 @@ fun parseFsListResult(obj: JsonObject): FsListResult {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 2 catalog parsers: skills, subagents, workspace create, fork id
+// ---------------------------------------------------------------------------
+
+data class SkillInfo(val name: String, val description: String?)
+
+/**
+ * Parses a skills.list value: {skills:[{name,description?,hint?}]} (items
+ * array and bare arrays also accepted). Nameless entries skipped; duplicate
+ * names dropped after the first occurrence.
+ */
+fun parseSkills(value: JsonElement?): List<SkillInfo> {
+  val arr = (value as? kotlinx.serialization.json.JsonArray)
+    ?: (value as? JsonObject)?.let { it["skills"] as? kotlinx.serialization.json.JsonArray ?: it["items"] as? kotlinx.serialization.json.JsonArray }
+    ?: return emptyList()
+  val seen = LinkedHashSet<String>()
+  return arr.mapNotNull { el ->
+    val o = el as? JsonObject ?: return@mapNotNull null
+    val name = o.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    if (!seen.add(name)) return@mapNotNull null
+    SkillInfo(name = name, description = o.str("description") ?: o.str("hint"))
+  }
+}
+
+data class SubagentInfo(
+  val id: String,
+  val label: String,
+  val activity: String?,
+  val completed: Boolean,
+  val kind: String?,
+  val mode: String?,
+  val hasChildren: Boolean,
+)
+
+/**
+ * Parses a subagent.list value: {entries:[{id,label|name,activity,completed,
+ * kind,mode,hasChildren}]} (items/subagents arrays and bare arrays also
+ * accepted). Label falls back name -> id prefix; id-less entries skipped.
+ */
+fun parseSubagents(value: JsonElement?): List<SubagentInfo> {
+  val arr = (value as? kotlinx.serialization.json.JsonArray)
+    ?: (value as? JsonObject)?.let {
+      (it["entries"] ?: it["items"] ?: it["subagents"]) as? kotlinx.serialization.json.JsonArray
+    }
+    ?: return emptyList()
+  return arr.mapNotNull { el ->
+    val o = el as? JsonObject ?: return@mapNotNull null
+    val id = o.str("id") ?: o.str("sessionId") ?: return@mapNotNull null
+    SubagentInfo(
+      id = id,
+      label = o.str("label") ?: o.str("name") ?: id.take(12),
+      activity = o.str("activity"),
+      completed = o.bool("completed") ?: false,
+      kind = o.str("kind"),
+      mode = o.str("mode"),
+      hasChildren = o.bool("hasChildren") ?: false,
+    )
+  }
+}
+
+/**
+ * Parses a workspace.create value: {workspace:{workspaceId,path}} with
+ * flat {workspaceId|id, path} fallbacks. [fallbackPath] is the requested
+ * path, used when the host omits one. Null when no id is present.
+ */
+fun parseWorkspaceValue(value: JsonElement?, fallbackPath: String): Workspace? {
+  val v = value as? JsonObject ?: return null
+  val ws = v.obj("workspace")
+  val id = ws?.str("workspaceId") ?: ws?.str("id") ?: v.str("workspaceId") ?: v.str("id") ?: return null
+  return Workspace(workspaceId = id, path = ws?.str("path") ?: v.str("path") ?: fallbackPath)
+}
+
+/**
+ * Extracts the new session id from a session.fork value across host shapes:
+ * {sessionId|id|childSessionId} or nested {session:{...}} / {fork:{...}}.
+ */
+fun extractForkedSessionId(value: JsonElement?): String? {
+  val v = value as? JsonObject ?: return null
+  return v.str("sessionId") ?: v.str("id") ?: v.str("childSessionId")
+    ?: v.obj("session")?.let { it.str("sessionId") ?: it.str("id") }
+    ?: v.obj("fork")?.let { it.str("sessionId") ?: it.str("id") }
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 
@@ -454,6 +537,12 @@ fun JsonObject?.goalText(): String? = runCatching {
 fun JsonObject?.goalPhase(): String? = runCatching {
   goalObject()?.str("phase") ?: goalObject()?.str("status") ?: this?.str("goalPhase")
 }.getOrNull()
+
+/** Goal identity for goal.* writes: values.goal.id (wrapped {goal:{...}} unwrapped). */
+fun JsonObject?.goalRefId(): String? = runCatching { goalObject()?.str("id") }.getOrNull()
+
+/** Goal revision for goal.* writes: values.goal.revision (numeric or numeric string). */
+fun JsonObject?.goalRefRevision(): Long? = runCatching { goalObject()?.lng("revision") }.getOrNull()
 
 /**
  * Todo items from a projections values object: {todos:{items:[...]}} or a

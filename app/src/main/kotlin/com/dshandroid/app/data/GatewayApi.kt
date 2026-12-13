@@ -71,4 +71,40 @@ interface GatewayApi {
 
   /** Merged mux+host realtime stream with reconnect and poll fallback. */
   fun realtimeEvents(): Flow<RealtimeFrame>
+
+  // -- Batch 2 catalog/session wrappers (all via the generic RPC plumbing) ------
+
+  /** skills.list for a session (slash-suggestion catalog). */
+  suspend fun listSkills(sessionId: String): List<SkillInfo>
+
+  /** subagent.list for a parent session (read-mostly team view). */
+  suspend fun listSubagents(parentSessionId: String): List<SubagentInfo>
+
+  /** subagent.interrupt with mode="continuable". */
+  suspend fun interruptSubagent(parentSessionId: String, childSessionId: String)
+
+  /** workspace.create by absolute path; returns the created workspace. */
+  suspend fun createWorkspace(path: String): Workspace
+
+  /** session.fork, optionally at a transcript seq; returns the new session id. */
+  suspend fun forkSession(sessionId: String, atSeq: Long? = null): String
+
+  /** session.continue with a host ending payload (opaque, passed through). */
+  suspend fun continueSession(sessionId: String, ending: JsonObject)
+
+  /** workspace.archiveSession. */
+  suspend fun archiveSession(sessionId: String)
+
+  /**
+   * goal.<action> for action in pause|resume|complete|clear|edit.
+   * Payload {sessionId, ref:{id,revision}} (+objective for edit).
+   * Unknown actions throw [IllegalArgumentException] before any RPC.
+   */
+  suspend fun goalAction(
+    sessionId: String,
+    action: String,
+    refId: String?,
+    refRevision: Long?,
+    objective: String? = null,
+  )
 }

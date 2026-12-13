@@ -261,6 +261,70 @@ class ModelsTest {
     assertEquals(55L, result.entries[2].sizeBytes)
   }
 
+  // -- Batch 2b: skills/subagents/workspace/fork/goal-ref parsing ---------------
+
+  @Test fun parseSkills_shapesDedupeAndSkip() {
+    val skills = parseSkills(
+      obj("""{"skills":[{"name":"review","description":"Review code"},{"name":"plan","hint":"Make a plan"},{"name":"review","description":"dupe"},{"description":"nameless"},{"name":"  "},42]}""")
+    )
+    assertEquals(listOf(SkillInfo("review", "Review code"), SkillInfo("plan", "Make a plan")), skills)
+    assertEquals(listOf(SkillInfo("a", null)), parseSkills(obj("""{"items":[{"name":"a"}]}""")))
+    assertEquals(listOf(SkillInfo("b", "bee")), parseSkills(json.parseToJsonElement("""[{"name":"b","description":"bee"}]""")))
+    assertEquals(emptyList<SkillInfo>(), parseSkills(null))
+    assertEquals(emptyList<SkillInfo>(), parseSkills(obj("""{"skills":"broken"}""")))
+  }
+
+  @Test fun parseSubagents_shapesAndLabelFallbacks() {
+    val subs = parseSubagents(
+      obj(
+        """{"entries":[{"id":"child-000000000001","label":"Researcher","activity":"running","completed":false,"kind":"task","mode":"async","hasChildren":true},{"id":"child-000000000002","name":"Coder"},{"id":"child-000000000003","completed":true,"reason":"done"},{"sessionId":"child-000000000004"},{}]}"""
+      )
+    )
+    assertEquals(4, subs.size)
+    assertEquals(SubagentInfo("child-000000000001", "Researcher", "running", false, "task", "async", true), subs[0])
+    assertEquals(SubagentInfo("child-000000000002", "Coder", null, false, null, null, false), subs[1])
+    assertEquals("child-000000", subs[2].label)
+    assertTrue(subs[2].completed)
+    assertEquals("child-000000000004", subs[3].id)
+    assertEquals(emptyList<SubagentInfo>(), parseSubagents(null))
+  }
+
+  @Test fun parseWorkspaceValue_shapes() {
+    assertEquals(
+      Workspace("w1", "/p/one"),
+      parseWorkspaceValue(obj("""{"workspace":{"workspaceId":"w1","path":"/p/one"}}"""), "/fallback"),
+    )
+    assertEquals(Workspace("w2", "/p/two"), parseWorkspaceValue(obj("""{"workspaceId":"w2","path":"/p/two"}"""), "/fallback"))
+    assertEquals(Workspace("w3", "/fallback"), parseWorkspaceValue(obj("""{"id":"w3"}"""), "/fallback"))
+    assertEquals(Workspace("w4", "/fallback"), parseWorkspaceValue(obj("""{"workspace":{"id":"w4"}}"""), "/fallback"))
+    assertNull(parseWorkspaceValue(obj("""{"path":"/p"}"""), "/fallback"))
+    assertNull(parseWorkspaceValue(null, "/p"))
+  }
+
+  @Test fun extractForkedSessionId_allShapes() {
+    assertEquals("a", extractForkedSessionId(obj("""{"sessionId":"a"}""")))
+    assertEquals("b", extractForkedSessionId(obj("""{"id":"b"}""")))
+    assertEquals("c", extractForkedSessionId(obj("""{"childSessionId":"c"}""")))
+    assertEquals("d", extractForkedSessionId(obj("""{"session":{"sessionId":"d"}}""")))
+    assertEquals("e", extractForkedSessionId(obj("""{"session":{"id":"e"}}""")))
+    assertEquals("f", extractForkedSessionId(obj("""{"fork":{"sessionId":"f"}}""")))
+    assertEquals("g", extractForkedSessionId(obj("""{"fork":{"id":"g"}}""")))
+    assertNull(extractForkedSessionId(obj("""{"ok":true}""")))
+    assertNull(extractForkedSessionId(null))
+  }
+
+  @Test fun goalRef_wrappedDirectAndAbsent() {
+    assertEquals("g1", obj("""{"goal":{"goal":{"id":"g1","revision":7}}}""").goalRefId())
+    assertEquals(7L, obj("""{"goal":{"goal":{"id":"g1","revision":7}}}""").goalRefRevision())
+    assertEquals("g2", obj("""{"goal":{"id":"g2","revision":"9"}}""").goalRefId())
+    assertEquals(9L, obj("""{"goal":{"id":"g2","revision":"9"}}""").goalRefRevision())
+    assertNull(obj("""{"goal":{"objective":"x"}}""").goalRefId())
+    assertNull(obj("""{}""").goalRefRevision())
+    val none: JsonObject? = null
+    assertNull(none.goalRefId())
+    assertNull(none.goalRefRevision())
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

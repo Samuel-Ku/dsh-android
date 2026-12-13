@@ -70,6 +70,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val PrettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
@@ -80,6 +82,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var planOpen by remember { mutableStateOf(false) }
     var presetsManageOpen by remember { mutableStateOf(false) }
     var composerText by remember(sessionId) { mutableStateOf("") }
+    var subagentsOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
     val goalPhase = remember(state.projections) { state.projections.goalPhase() }
@@ -89,7 +92,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     val planSteps = remember(planObj) { extractPlanSteps(planObj) }
     val planTitle = remember(planObj) { extractPlanTitle(planObj) }
     val planBody = remember(planObj) {
-        planObj?.let { kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), it) } ?: ""
+        planObj?.let { PrettyJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), it) } ?: ""
     }
     Scaffold(
         topBar = {
@@ -103,6 +106,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; renameOpen = true })
                             DropdownMenuItem(text = { Text("Models") }, onClick = { menuOpen = false; vm.loadModels(sessionId); modelsOpen = true })
                             DropdownMenuItem(text = { Text("Cancel turn") }, onClick = { menuOpen = false; vm.cancelTurn(sessionId) })
+                            DropdownMenuItem(text = { Text("Fork session") }, onClick = { menuOpen = false; vm.forkSession(sessionId) })
+                            DropdownMenuItem(text = { Text("Subagents") }, onClick = { menuOpen = false; vm.loadSubagents(sessionId); subagentsOpen = true })
+                            DropdownMenuItem(text = { Text("Archive session") }, onClick = { menuOpen = false; vm.archiveSession(sessionId) })
                         }
                     }
                 },
@@ -149,6 +155,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 planTitle = planTitle, planSteps = planSteps, contextPressure = ctxPressure,
                 onOpenPlan = { planOpen = true },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                onGoalAction = { action -> vm.goalAction(action) },
             )
             PresetChips(
                 presets = state.presets,
@@ -197,6 +204,17 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onSave = { preset -> vm.savePreset(preset); presetsManageOpen = false },
             onDelete = { preset -> vm.deletePreset(preset); presetsManageOpen = false },
             onDismiss = { presetsManageOpen = false },
+        )
+    }
+    if (subagentsOpen) {
+        SubagentsSheet(
+            rows = state.subagentRows,
+            loading = state.subagentsLoading,
+            error = state.subagentsError,
+            onInterrupt = { vm.interruptSubagent(sessionId, it.id) },
+            onOpen = { vm.openSession(it.id); subagentsOpen = false },
+            onRefresh = { vm.loadSubagents(sessionId) },
+            onDismiss = { subagentsOpen = false },
         )
     }
     if (state.browserOpen) {
