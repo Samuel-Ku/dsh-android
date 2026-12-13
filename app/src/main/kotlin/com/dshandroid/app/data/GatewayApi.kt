@@ -156,4 +156,13 @@ interface GatewayApi {
 
   /** Durable-write executor scoped to this client's base URL. */
   fun operationsExecutor(journal: com.dshandroid.app.data.cache.OperationsJournal): OperationsExecutor
+
+  // -- Batch 4: peak-cost schedule ---------------------------------------------
+
+  /**
+   * Latest peak schedule from the host cost-meter, or null when unavailable
+   * (non-200, invalid body, or transport failure) — caller falls back to the
+   * stored schedule. Never throws (except cancellation).
+   */
+  suspend fun peakSchedule(): PeakSchedule?
 }

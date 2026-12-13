@@ -148,6 +148,9 @@ class RemoteNotifyService : Service() {
   }
 
   private fun flush(batch: List<RealtimeFrame>) {
+    // Presence preferences are re-read per flush (cheap small file) so toggles
+    // in Settings take effect without restarting the service.
+    val prefs = com.dshandroid.app.data.cache.NotifyPrefsStore(java.io.File(cacheDir, "dsh_cache")).load()
     // Pass 1: resolutions first, tombstoned in `seen`, so a request resolved
     // inside this batch can never be announced by it.
     for (frame in batch) when (frame) {
@@ -179,12 +182,12 @@ class RemoteNotifyService : Service() {
     // Pass 3: actionable requests.
     for (frame in batch) when (frame) {
       is RealtimeFrame.ApprovalRequested ->
-        if (NotifyPolicy.decide(frame, isAppForeground(), seen) == NotifyPolicy.Decision.NOTIFY) {
+        if (NotifyPolicy.decide(frame, isAppForeground(), seen, prefs = prefs) == NotifyPolicy.Decision.NOTIFY) {
           dedupeAdd(NotifyPolicy.dedupeKeyOf(frame))
           postApproval(frame)
         }
       is RealtimeFrame.QuestionRequested ->
-        if (NotifyPolicy.decide(frame, isAppForeground(), seen) == NotifyPolicy.Decision.NOTIFY) {
+        if (NotifyPolicy.decide(frame, isAppForeground(), seen, prefs = prefs) == NotifyPolicy.Decision.NOTIFY) {
           dedupeAdd(NotifyPolicy.dedupeKeyOf(frame))
           postQuestion(frame)
         }
@@ -199,7 +202,7 @@ class RemoteNotifyService : Service() {
       val wasRunning = candidate.sessionId in runningSessions
       val key = NotifyPolicy.dedupeKeyOf(frame)
       val decision = NotifyPolicy.shouldNotify(
-        candidate.effectiveType, isAppForeground(), key, seen, candidate.isReplay, wasRunning,
+        candidate.effectiveType, isAppForeground(), key, seen, candidate.isReplay, wasRunning, prefs,
       )
       if (wasRunning) runningSessions.remove(candidate.sessionId) // run consumed either way
       if (decision == NotifyPolicy.Decision.NOTIFY || decision == NotifyPolicy.Decision.SUPPRESS_FOREGROUND) dedupeAdd(key)

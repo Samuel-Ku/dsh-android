@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -166,8 +167,22 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     if (disconnectConfirm) {
         AlertDialog(
             onDismissRequest = { disconnectConfirm = false },
-            title = { Text("Gateway") },
-            text = { Text("Disconnect and forget the saved token on this device?") },
+            title = { Text("Settings & gateway") },
+            text = {
+                Column {
+                    val p = state.notifyPrefs
+                    PrefRow("Notify on approvals", p.approvals) { vm.setNotifyPrefs(p.copy(approvals = it)) }
+                    PrefRow("Notify on questions", p.questions) { vm.setNotifyPrefs(p.copy(questions = it)) }
+                    PrefRow("Notify when a turn finishes", p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
+                    PrefRow("Silence alerts while app is open", p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
+                    PrefRow("Peak-pricing reminders", p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    Text(
+                        "Disconnect and forget the saved token on this device?",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            },
             confirmButton = { TextButton(onClick = { disconnectConfirm = false; vm.disconnect() }) { Text("Disconnect") } },
             dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text("Cancel") } },
         )
@@ -206,6 +221,14 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             },
             dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null) }) { Text("Default workspace") } },
         )
+    }
+}
+
+@Composable
+private fun PrefRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

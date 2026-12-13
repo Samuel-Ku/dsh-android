@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -47,7 +48,7 @@ class WsClient(
   suspend fun fetchTicket(): TicketResult = withContext(Dispatchers.IO) {
     val request = Request.Builder()
       .url("$base/api/ws-ticket")
-      .post(okhttp3.RequestBody.create(null, ByteArray(0)))
+      .post(ByteArray(0).toRequestBody())
       .headers(authHeaders(token, clientId))
       .build()
     try {

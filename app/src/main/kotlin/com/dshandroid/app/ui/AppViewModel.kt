@@ -90,6 +90,7 @@ data class AppUiState(
     val selectedDiffIndex: Int? = null,
     val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
     val checkingOpId: String? = null,
+    val notifyPrefs: com.dshandroid.app.data.cache.NotifyPrefs = com.dshandroid.app.data.cache.NotifyPrefs(),
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -104,6 +105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val journal = ApprovalJournal(cacheDir)
     private val opsJournal = com.dshandroid.app.data.cache.OperationsJournal(cacheDir)
     private var opsExecutor: com.dshandroid.app.data.OperationsExecutor? = null
+    private val notifyPrefsStore = com.dshandroid.app.data.cache.NotifyPrefsStore(cacheDir)
+    private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -148,6 +151,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         client = c
         opsExecutor = c.operationsExecutor(opsJournal)
         refreshPendingOps()
+        com.dshandroid.app.notify.CatchUpWorker.schedulePeriodic(getApplication())
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = notifyPrefsStore.load()
+            _state.update { it.copy(notifyPrefs = prefs) }
+            if (prefs.peaks) refreshPeakSchedule()
+        }
         RemoteNotifyService.start(getApplication())
         refreshSessions()
         realtimeJob?.cancel()
@@ -754,6 +763,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTurnDiffFile() = _state.update { it.copy(selectedDiffIndex = null, turnDiffText = null) }
+
+    // ---------- notify prefs / peaks ----------
+
+    fun setNotifyPrefs(prefs: com.dshandroid.app.data.cache.NotifyPrefs) {
+        val wasPeaks = _state.value.notifyPrefs.peaks
+        _state.update { it.copy(notifyPrefs = prefs) }
+        viewModelScope.launch(Dispatchers.IO) { notifyPrefsStore.save(prefs) }
+        if (prefs.peaks) {
+            viewModelScope.launch(Dispatchers.IO) { refreshPeakSchedule() }
+        } else if (wasPeaks) {
+            com.dshandroid.app.notify.CatchUpWorker.cancelPeak(getApplication())
+        }
+    }
+
+    private suspend fun refreshPeakSchedule() {
+        val c = client ?: return
+        val fetched = runCatching { c.peakSchedule() }.getOrNull() ?: return
+        withContext(Dispatchers.IO) {
+            peakStore.save(fetched, System.currentTimeMillis())
+            if (fetched.enabled) {
+                com.dshandroid.app.notify.CatchUpWorker.schedulePeakWork(getApplication(), fetched)
+            }
+        }
+    }
 
     // ---------- realtime ----------
 

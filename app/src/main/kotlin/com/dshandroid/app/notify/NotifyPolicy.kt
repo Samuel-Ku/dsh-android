@@ -1,6 +1,7 @@
 package com.dshandroid.app.notify
 
 import com.dshandroid.app.data.RealtimeFrame
+import com.dshandroid.app.data.cache.NotifyPrefs
 import com.dshandroid.app.data.parseTimeToEpochMs
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -137,12 +138,22 @@ object NotifyPolicy {
     seen: Set<String>,
     isReplay: Boolean = false,
     priorRunObserved: Boolean = true,
+    prefs: NotifyPrefs = NotifyPrefs(),
   ): Decision {
     val kind = kindOf(effectiveFrameType) ?: return Decision.IGNORE
     val key = dedupeKey?.takeIf { it.isNotBlank() && it.length <= MAX_ID_LENGTH + 64 }
       ?: return Decision.IGNORE
     if (key in seen) return Decision.SUPPRESS_DUPLICATE
     val task = kind == Kind.TASK_DONE || kind == Kind.TASK_GOAL || kind == Kind.TASK_ERROR
+    // Presence preferences (Claude Remote Control-style toggles): a disabled
+    // kind never alerts; suppressWhenForeground silences actionable alerts
+    // while the user is already looking at the app.
+    when (kind) {
+      Kind.APPROVAL -> if (!prefs.approvals) return Decision.IGNORE
+      Kind.QUESTION -> if (!prefs.questions) return Decision.IGNORE
+      else -> if (task && !prefs.taskDone) return Decision.IGNORE
+    }
+    if (!task && prefs.suppressWhenForeground && appInForeground) return Decision.SUPPRESS_FOREGROUND
     if (task && !priorRunObserved) return Decision.SUPPRESS_NO_PRIOR_RUN
     if (task && isReplay) return Decision.SUPPRESS_REPLAY
     if (task && appInForeground) return Decision.SUPPRESS_FOREGROUND
@@ -155,15 +166,16 @@ object NotifyPolicy {
     appInForeground: Boolean,
     seen: Set<String>,
     priorRunObserved: Boolean = true,
+    prefs: NotifyPrefs = NotifyPrefs(),
   ): Decision = when (frame) {
     is RealtimeFrame.ApprovalRequested ->
-      shouldNotify("approval/requested", appInForeground, dedupeKeyOf(frame), seen)
+      shouldNotify("approval/requested", appInForeground, dedupeKeyOf(frame), seen, prefs = prefs)
     is RealtimeFrame.QuestionRequested ->
-      shouldNotify("question/requested", appInForeground, dedupeKeyOf(frame), seen)
+      shouldNotify("question/requested", appInForeground, dedupeKeyOf(frame), seen, prefs = prefs)
     is RealtimeFrame.SessionEvent ->
-      shouldNotify(frame.event.type, appInForeground, dedupeKeyOf(frame), seen, frame.replay, priorRunObserved)
+      shouldNotify(frame.event.type, appInForeground, dedupeKeyOf(frame), seen, frame.replay, priorRunObserved, prefs)
     is RealtimeFrame.HostChanged ->
-      shouldNotify(frame.type, appInForeground, dedupeKeyOf(frame), seen, isReplay = false, priorRunObserved = priorRunObserved)
+      shouldNotify(frame.type, appInForeground, dedupeKeyOf(frame), seen, isReplay = false, priorRunObserved = priorRunObserved, prefs = prefs)
     else -> Decision.IGNORE
   }
 

@@ -531,6 +531,21 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     }
   }
 
+  // -- Batch 4: peak-cost schedule ----------------------------------------------
+
+  override suspend fun peakSchedule(): PeakSchedule? {
+    val now = System.currentTimeMillis()
+    return try {
+      val (status, body) = httpGet("$base/remote/api/insights/peak-reminders", timeoutMs = 30_000)
+      if (status !in 200..299) null
+      else parsePeakSchedule(runCatching { json.parseToJsonElement(body) }.getOrNull(), now)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      null
+    }
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
