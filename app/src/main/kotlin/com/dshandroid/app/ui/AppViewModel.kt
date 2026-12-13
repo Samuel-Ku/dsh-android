@@ -30,6 +30,8 @@ import com.dshandroid.app.ui.chat.PresetsStore
 import com.dshandroid.app.ui.chat.SlashSuggestion
 import com.dshandroid.app.ui.chat.parseModelsPayload
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +93,18 @@ data class AppUiState(
     val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
     val checkingOpId: String? = null,
     val notifyPrefs: com.dshandroid.app.data.cache.NotifyPrefs = com.dshandroid.app.data.cache.NotifyPrefs(),
+    val profiles: List<com.dshandroid.app.data.cache.GatewayProfile> = emptyList(),
+    val activeProfileId: String? = null,
+    val profilesError: String? = null,
+    val autoSelecting: Boolean = false,
+    val lastHealth: com.dshandroid.app.data.HealthInfo? = null,
+    val lastProbe: com.dshandroid.app.data.ProbeResult? = null,
+    val realtimeConnected: Boolean = false,
+    val realtimeLastFrameAt: Long? = null,
+    val diagCachedSessions: Int = 0,
+    val diagCachedEvents: Int = 0,
+    val diagPendingOps: Int = 0,
+    val diagLoading: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -107,12 +121,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var opsExecutor: com.dshandroid.app.data.OperationsExecutor? = null
     private val notifyPrefsStore = com.dshandroid.app.data.cache.NotifyPrefsStore(cacheDir)
     private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
+    private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
 
     init {
         _state.value.config?.let { startClient(it, connectFlow = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            var profiles = profilesStore.load()
+            val cfg = _state.value.config
+            if (profiles.isEmpty() && cfg != null) {
+                val migrated = com.dshandroid.app.data.cache.GatewayProfile(
+                    id = "default", name = "Default", baseUrl = cfg.baseUrl, token = cfg.token, clientId = cfg.clientId,
+                )
+                profiles = profilesStore.upsert(migrated)
+                profilesStore.setActiveId(migrated.id)
+            }
+            val active = profilesStore.activeId()
+            _state.update { it.copy(profiles = profiles, activeProfileId = active) }
+        }
     }
 
     // ---------- connection ----------
@@ -130,6 +158,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!probe.authProbe()) throw IllegalStateException("Token rejected by gateway (401)")
                 store.save(cleanBase, token.trim())
                 val cfg = ConfigStore.Config(cleanBase, token.trim(), store.clientId())
+                withContext(Dispatchers.IO) {
+                    val existing = profilesStore.load()
+                    val sameBase = existing.firstOrNull { it.baseUrl == cleanBase }
+                    val profile = com.dshandroid.app.data.cache.GatewayProfile(
+                        id = sameBase?.id ?: java.util.UUID.randomUUID().toString(),
+                        name = sameBase?.name ?: if (existing.isEmpty()) "Default" else cleanBase,
+                        baseUrl = cleanBase, token = token.trim(), clientId = cfg.clientId,
+                    )
+                    val updated = profilesStore.upsert(profile)
+                    profilesStore.setActiveId(profile.id)
+                    _state.update { it.copy(profiles = updated, activeProfileId = profile.id) }
+                }
                 _state.update { it.copy(config = cfg, connecting = false) }
                 startClient(cfg, connectFlow = true)
             } catch (e: Exception) {
@@ -143,6 +183,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         RemoteNotifyService.stop(getApplication())
         client = null
         store.clear()
+        viewModelScope.launch(Dispatchers.IO) { profilesStore.save(emptyList()) }
         _state.value = AppUiState()
     }
 
@@ -161,9 +202,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshSessions()
         realtimeJob?.cancel()
         realtimeJob = viewModelScope.launch {
+            _state.update { it.copy(realtimeConnected = true) }
             try {
-                c.realtimeEvents().collect { frame -> onFrame(frame) }
+                c.realtimeEvents().collect { frame ->
+                    _state.update { it.copy(realtimeConnected = true, realtimeLastFrameAt = System.currentTimeMillis()) }
+                    onFrame(frame)
+                }
             } catch (e: Exception) {
+                _state.update { it.copy(realtimeConnected = false) }
                 if (connectFlow) _state.update { it.copy(sessionsError = e.message) }
             }
         }
@@ -785,6 +831,124 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (fetched.enabled) {
                 com.dshandroid.app.notify.CatchUpWorker.schedulePeakWork(getApplication(), fetched)
             }
+        }
+    }
+
+    // ---------- profiles / diagnostics ----------
+
+    fun switchProfile(id: String) {
+        val profile = _state.value.profiles.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            profilesStore.setActiveId(id)
+            store.save(profile.baseUrl, profile.token)
+        }
+        val cfg = ConfigStore.Config(profile.baseUrl, profile.token, profile.clientId)
+        _state.update { it.copy(config = cfg, activeProfileId = id, profilesError = null, connecting = false) }
+        RemoteNotifyService.stop(getApplication())
+        startClient(cfg, connectFlow = true)
+    }
+
+    fun deleteProfile(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = profilesStore.delete(id)
+            _state.update { it.copy(profiles = updated) }
+        }
+    }
+
+    fun addProfile(name: String, baseUrl: String, token: String) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        _state.update { it.copy(profilesError = null) }
+        viewModelScope.launch {
+            try {
+                val probeClient = GatewayClient(cleanBase, token.trim(), store.clientId())
+                val result = probeClient.probe()
+                if (!result.authOk) throw IllegalStateException("Gateway unreachable or token rejected")
+                val profile = com.dshandroid.app.data.cache.GatewayProfile(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = name.trim().ifBlank { cleanBase },
+                    baseUrl = cleanBase, token = token.trim(), clientId = store.clientId(),
+                )
+                val updated = withContext(Dispatchers.IO) { profilesStore.upsert(profile) }
+                _state.update { it.copy(profiles = updated, profilesError = null) }
+            } catch (e: Exception) {
+                _state.update { it.copy(profilesError = e.message ?: "Add failed") }
+            }
+        }
+    }
+
+    fun autoSelectProfile() {
+        val profiles = _state.value.profiles
+        if (profiles.size < 2) return
+        _state.update { it.copy(autoSelecting = true, profilesError = null) }
+        viewModelScope.launch {
+            try {
+                val results = coroutineScope {
+                    profiles.map { p ->
+                        async {
+                            val client = GatewayClient(p.baseUrl, p.token, p.clientId)
+                            p.id to runCatching { client.probe() }.getOrNull()
+                        }
+                    }.map { it.await() }
+                }
+                val best = results.filter { it.second?.authOk == true }
+                    .minByOrNull { it.second!!.latencyMs }
+                if (best == null) {
+                    _state.update { it.copy(profilesError = "No reachable gateway") }
+                } else if (best.first != _state.value.activeProfileId) {
+                    switchProfile(best.first)
+                }
+            } finally {
+                _state.update { it.copy(autoSelecting = false) }
+            }
+        }
+    }
+
+    fun refreshDiagnostics() {
+        val c = client ?: return
+        val cfg = _state.value.config
+        _state.update { it.copy(diagLoading = true) }
+        viewModelScope.launch {
+            try {
+                val health = runCatching { c.health() }.getOrNull()
+                val probe = runCatching { c.probe() }.getOrNull()
+                val cachedSessions = withContext(Dispatchers.IO) { cache.loadSessions().size }
+                val cachedEvents = withContext(Dispatchers.IO) {
+                    _state.value.currentSessionId?.let { cache.loadEvents(it, 100000).size } ?: 0
+                }
+                val pending = withContext(Dispatchers.IO) { opsJournal.loadActive(System.currentTimeMillis()).size }
+                _state.update {
+                    it.copy(
+                        lastHealth = health, lastProbe = probe,
+                        diagCachedSessions = cachedSessions, diagCachedEvents = cachedEvents,
+                        diagPendingOps = pending, diagLoading = false,
+                    )
+                }
+                if (cfg != null) refreshPendingOps()
+            } catch (e: Exception) {
+                _state.update { it.copy(diagLoading = false) }
+            }
+        }
+    }
+
+    fun diagnosticsText(): String {
+        val s = _state.value
+        val h = s.lastHealth
+        val p = s.lastProbe
+        val lastFrameAgo = s.realtimeLastFrameAt?.let { ((System.currentTimeMillis() - it) / 1000).toString() + "s ago" } ?: "never"
+        return buildString {
+            appendLine("DSH Android diagnostics — ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            appendLine("Gateway: ${s.config?.baseUrl ?: "?"}")
+            appendLine("Profile: ${s.profiles.firstOrNull { it.id == s.activeProfileId }?.name ?: "?"}")
+            appendLine("Gateway version: ${h?.version ?: "?"}")
+            appendLine("Status: ${h?.status ?: "?"} (upstreamOk=${h?.upstreamOk})")
+            appendLine("Events mux connected: ${h?.muxConnected} / host connected: ${h?.hostConnected}")
+            appendLine("Operations receipts supported: ${h?.operationsSupported}")
+            appendLine("Probe: reachable=${p?.reachable} authOk=${p?.authOk} latencyMs=${p?.latencyMs}")
+            appendLine("Realtime: connected=${s.realtimeConnected} lastFrame=$lastFrameAgo")
+            appendLine("Sessions: ${s.sessions.size} (cached=${s.diagCachedSessions})")
+            appendLine("Current session cached events: ${s.diagCachedEvents}")
+            appendLine("Pending operations: ${s.diagPendingOps}")
+            appendLine("Presets: ${s.presets.size}")
         }
     }
 

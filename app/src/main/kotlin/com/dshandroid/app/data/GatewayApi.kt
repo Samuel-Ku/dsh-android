@@ -165,4 +165,12 @@ interface GatewayApi {
    * stored schedule. Never throws (except cancellation).
    */
   suspend fun peakSchedule(): PeakSchedule?
+
+  // -- Batch 5a: connection probe ----------------------------------------------
+
+  /**
+   * Reachability + auth probe with health latency. Never throws (except
+   * cancellation): unreachable → reachable=false, authOk=false, latencyMs=-1.
+   */
+  suspend fun probe(): ProbeResult
 }

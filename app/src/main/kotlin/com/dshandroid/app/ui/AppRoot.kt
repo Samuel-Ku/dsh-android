@@ -82,6 +82,10 @@ private fun ConnectScreen(state: AppUiState, onConnect: (String, String) -> Unit
 private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var disconnectConfirm by remember { mutableStateOf(false) }
     var createOpen by remember { mutableStateOf(false) }
+    var diagOpen by remember { mutableStateOf(false) }
+    var profilesOpen by remember { mutableStateOf(false) }
+    var addProfileOpen by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
     val visibleSessions = remember(state.sessions, query, state.pinnedIds, state.archivedIds, state.showArchived) {
         val q = query.trim()
@@ -176,6 +180,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     PrefRow("Notify when a turn finishes", p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
                     PrefRow("Silence alerts while app is open", p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
                     PrefRow("Peak-pricing reminders", p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    TextButton(onClick = { vm.refreshDiagnostics(); diagOpen = true }) { Text("Diagnostics…") }
+                    TextButton(onClick = { profilesOpen = true }) { Text("Gateways…") }
+                    TextButton(onClick = { addProfileOpen = true }) { Text("Add gateway…") }
                     Text(
                         "Disconnect and forget the saved token on this device?",
                         style = MaterialTheme.typography.bodySmall,
@@ -185,6 +192,79 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             },
             confirmButton = { TextButton(onClick = { disconnectConfirm = false; vm.disconnect() }) { Text("Disconnect") } },
             dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text("Cancel") } },
+        )
+    }
+    if (diagOpen) {
+        val h = state.lastHealth
+        val p = state.lastProbe
+        val rows = listOf(
+            com.dshandroid.app.ui.chat.DiagRow("Gateway", state.config?.baseUrl ?: "?", null),
+            com.dshandroid.app.ui.chat.DiagRow("Profile", state.profiles.firstOrNull { it.id == state.activeProfileId }?.name ?: "?", null),
+            com.dshandroid.app.ui.chat.DiagRow("Gateway version", h?.version ?: "?", h?.version != null),
+            com.dshandroid.app.ui.chat.DiagRow("Status", h?.status ?: "?", h?.status == "ready"),
+            com.dshandroid.app.ui.chat.DiagRow("Upstream (DSH)", h?.upstreamOk?.toString() ?: "?", h?.upstreamOk),
+            com.dshandroid.app.ui.chat.DiagRow("Events mux", h?.muxConnected?.toString() ?: "?", h?.muxConnected),
+            com.dshandroid.app.ui.chat.DiagRow("Events host", h?.hostConnected?.toString() ?: "?", h?.hostConnected),
+            com.dshandroid.app.ui.chat.DiagRow("Operations receipts", h?.operationsSupported?.toString() ?: "?", h?.operationsSupported),
+            com.dshandroid.app.ui.chat.DiagRow("Auth probe", p?.authOk?.toString() ?: "?", p?.authOk),
+            com.dshandroid.app.ui.chat.DiagRow("Latency", if (p == null || p.latencyMs < 0) "?" else "${p.latencyMs} ms", p?.reachable),
+            com.dshandroid.app.ui.chat.DiagRow("Realtime", if (state.realtimeConnected) "connected" else "disconnected", state.realtimeConnected),
+            com.dshandroid.app.ui.chat.DiagRow("Last frame", state.realtimeLastFrameAt?.let { "${(System.currentTimeMillis() - it) / 1000}s ago" } ?: "never", null),
+            com.dshandroid.app.ui.chat.DiagRow("Sessions", "${state.sessions.size} (cached ${state.diagCachedSessions})", null),
+            com.dshandroid.app.ui.chat.DiagRow("Cached events (current)", state.diagCachedEvents.toString(), null),
+            com.dshandroid.app.ui.chat.DiagRow("Pending operations", state.diagPendingOps.toString(), state.diagPendingOps == 0),
+        )
+        com.dshandroid.app.ui.chat.DiagnosticsSheet(
+            title = "Diagnostics",
+            rows = rows,
+            loading = state.diagLoading,
+            error = null,
+            onRefresh = { vm.refreshDiagnostics() },
+            onShare = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "DSH Android diagnostics")
+                    putExtra(android.content.Intent.EXTRA_TEXT, vm.diagnosticsText())
+                }
+                ctx.startActivity(android.content.Intent.createChooser(send, "Share diagnostics"))
+            },
+            onDismiss = { diagOpen = false },
+        )
+    }
+    if (profilesOpen) {
+        com.dshandroid.app.ui.chat.ProfilesSheet(
+            profiles = state.profiles.map { com.dshandroid.app.ui.chat.ProfileRow(it.id, it.name, it.baseUrl, it.id == state.activeProfileId) },
+            activeId = state.activeProfileId,
+            autoSelecting = state.autoSelecting,
+            error = state.profilesError,
+            onSwitch = { vm.switchProfile(it.id) },
+            onDelete = { vm.deleteProfile(it.id) },
+            onAutoSelect = { vm.autoSelectProfile() },
+            onDismiss = { profilesOpen = false },
+        )
+    }
+    if (addProfileOpen) {
+        var pName by remember { mutableStateOf("") }
+        var pBase by remember { mutableStateOf("http://192.168.1.10:8787") }
+        var pToken by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addProfileOpen = false },
+            title = { Text("Add gateway") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(pName, { pName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pBase, { pBase = it }, label = { Text("Gateway URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pToken, { pToken = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    state.profilesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { vm.addProfile(pName, pBase, pToken); addProfileOpen = false },
+                    enabled = pBase.isNotBlank() && pToken.isNotBlank(),
+                ) { Text("Probe & add") }
+            },
+            dismissButton = { TextButton(onClick = { addProfileOpen = false }) { Text("Cancel") } },
         )
     }
     if (createOpen) {

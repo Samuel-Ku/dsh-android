@@ -109,13 +109,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     if (status !in 200..299) {
       throw GatewayException(code = "http-$status", httpStatus = status, message = "Health check failed: HTTP $status")
     }
-    return HealthInfo(
-      ok = obj.bool("ok") ?: (status in 200..299),
-      service = service,
-      status = obj.str("status"),
-      upstreamOk = obj.bool("upstreamOk") ?: obj.bool("upstreamReachable"),
-      operationsSupported = operationsCapability(obj),
-    )
+    return parseHealthInfo(obj, status)
   }
 
   /**
@@ -489,13 +483,6 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
   fun operationsExecutor(journal: OperationsJournal, scopeBaseUrl: String): OperationsExecutor =
     OperationsExecutor(HttpOperationsTransport(), journal, scope = opScopeHash(scopeBaseUrl))
 
-  private fun operationsCapability(healthObj: JsonObject): Boolean {
-    val cap = healthObj.obj("capabilities") ?: return false
-    val v = cap["operations"] as? JsonPrimitive ?: return false
-    if (!v.isString && v.content == "true") return true
-    return (v.doubleOrNull ?: v.content.toDoubleOrNull() ?: 0.0) > 0.0
-  }
-
   /**
    * OperationsTransport over this client's HTTP plumbing.
    * POST/GET {base}/api/operations?id=<uuid>: 401 throws (fatal in executor),
@@ -544,6 +531,26 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     } catch (e: Exception) {
       null
     }
+  }
+
+  override suspend fun probe(): ProbeResult {
+    val startNs = System.nanoTime()
+    var failure: Exception? = null
+    val reachable = try {
+      health()
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      failure = e
+      false
+    }
+    if (!reachable) {
+      return ProbeResult(reachable = false, authOk = false, latencyMs = -1L, error = failure?.message)
+    }
+    val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
+    val authOk = authProbe()
+    return ProbeResult(reachable = true, authOk = authOk, latencyMs = latencyMs, error = null)
   }
 
   // -- responses (approval / question) ---------------------------------------

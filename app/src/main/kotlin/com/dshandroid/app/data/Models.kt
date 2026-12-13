@@ -42,7 +42,41 @@ data class HealthInfo(
   val upstreamOk: Boolean?,
   /** True when capabilities.operations is a positive number (receipts supported). */
   val operationsSupported: Boolean = false,
+  /** Gateway version string from /health (null when absent). */
+  val version: String? = null,
+  /** events.mux.connected collector state (null when absent). */
+  val muxConnected: Boolean? = null,
+  /** events.host.connected collector state (null when absent). */
+  val hostConnected: Boolean? = null,
 )
+
+/** Result of a gateway reachability/auth probe (see GatewayApi.probe). latencyMs=-1 when unreachable. */
+data class ProbeResult(
+  val reachable: Boolean,
+  val authOk: Boolean,
+  val latencyMs: Long,
+  val error: String?,
+)
+
+/** Parses a /health body into [HealthInfo] (pure; transport/identity checks stay in the client). */
+fun parseHealthInfo(obj: JsonObject, httpStatus: Int): HealthInfo {
+  val cap = obj.obj("capabilities")?.get("operations") as? JsonPrimitive
+  val ops = cap != null && (
+    (!cap.isString && cap.content == "true") ||
+      (cap.doubleOrNull ?: cap.content.toDoubleOrNull() ?: 0.0) > 0.0
+    )
+  val events = obj.obj("events")
+  return HealthInfo(
+    ok = obj.bool("ok") ?: (httpStatus in 200..299),
+    service = obj.str("service"),
+    status = obj.str("status"),
+    upstreamOk = obj.bool("upstreamOk") ?: obj.bool("upstreamReachable"),
+    operationsSupported = ops,
+    version = obj.str("version"),
+    muxConnected = events?.obj("mux")?.bool("connected"),
+    hostConnected = events?.obj("host")?.bool("connected"),
+  )
+}
 
 /**
  * One row of session.list. [title] comes ONLY from projections.values.title

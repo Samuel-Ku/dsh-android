@@ -3,6 +3,7 @@ package com.dshandroid.app.data
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -399,6 +400,42 @@ class ModelsTest {
     assertEquals(InboxAccept("tk2", "b", 5L, null), parseInboxAccept(obj("""{"ticket":"tk2","name":"b","sizeBytes":5}""")))
     assertNull(parseInboxAccept(obj("""{"fileName":"a.log"}""")))
     assertNull(parseInboxAccept(null))
+  }
+
+  // -- Batch 5a: health extensions ----------------------------------------------
+
+  @Test fun parseHealthInfo_eventsAndVersion() {
+    val full = parseHealthInfo(
+      obj("""{"ok":true,"service":"dsh-remote","status":"ok","upstreamOk":true,"version":"1.2.3","capabilities":{"operations":1},"events":{"mux":{"connected":true},"host":{"connected":false}}}"""),
+      200,
+    )
+    assertEquals("1.2.3", full.version)
+    assertEquals(true, full.muxConnected)
+    assertEquals(false, full.hostConnected)
+    assertTrue(full.operationsSupported)
+    assertEquals(true, full.upstreamOk)
+
+    val absent = parseHealthInfo(obj("""{"ok":true,"service":"dsh-remote"}"""), 200)
+    assertNull(absent.version)
+    assertNull(absent.muxConnected)
+    assertNull(absent.hostConnected)
+    assertFalse(absent.operationsSupported)
+  }
+
+  @Test fun parseHealthInfo_capabilityVariants() {
+    fun ops(cap: String) = parseHealthInfo(
+      obj("""{"ok":true,"capabilities":$cap}"""), 200
+    ).operationsSupported
+    assertTrue(ops("""{"operations":1}"""))
+    assertTrue(ops("""{"operations":true}"""))
+    assertFalse(ops("""{"operations":0}"""))
+    assertFalse(ops("""{"operations":false}"""))
+    assertFalse(ops("""{}"""))
+    assertFalse(parseHealthInfo(obj("""{"ok":true}"""), 200).operationsSupported)
+    // ok absent falls back to HTTP status class.
+    assertTrue(parseHealthInfo(obj("""{}"""), 200).ok)
+    assertFalse(parseHealthInfo(obj("""{}"""), 500).ok)
+    assertEquals(true, parseHealthInfo(obj("""{"upstreamReachable":true}"""), 200).upstreamOk)
   }
 
   @Test fun parseFsList_defensiveVariants() {
