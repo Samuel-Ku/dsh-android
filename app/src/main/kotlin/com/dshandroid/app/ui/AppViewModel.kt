@@ -109,6 +109,8 @@ data class AppUiState(
     val lanHosts: List<com.dshandroid.app.data.lan.LanHost> = emptyList(),
     val lanError: String? = null,
     val lanPairing: Boolean = false,
+    val outboxEntries: List<com.dshandroid.app.data.cache.OutboxEntry> = emptyList(),
+    val outboxFlushing: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -127,6 +129,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
     private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
     private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
+    private val outboxStore = com.dshandroid.app.data.cache.OutboxStore(cacheDir)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -230,6 +233,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         client = c
         opsExecutor = c.operationsExecutor(opsJournal)
         refreshPendingOps()
+        flushOutbox()
         com.dshandroid.app.notify.CatchUpWorker.schedulePeriodic(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = notifyPrefsStore.load()
@@ -513,6 +517,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         c.prompt(sessionId, content)
                     }
+                    // Delivered: drop any queued copy of the same text for this session.
+                    withContext(Dispatchers.IO) {
+                        outboxStore.load().filter { it.sessionId == sessionId && it.text == trimmed }
+                            .forEach { outboxStore.remove(it.id) }
+                    }
+                    reloadOutbox()
                 }
             } catch (e: com.dshandroid.app.data.OperationsPendingException) {
                 refreshPendingOps()
@@ -520,8 +530,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(chatError = "Result unconfirmed — this prompt may already have been sent. Check Pending operations before resending. Operation: ${e.operationId}")
                 }
             } catch (e: Exception) {
-                // Never auto-retry a prompt: it may already have been delivered.
-                _state.update { it.copy(chatError = e.message ?: "send failed") }
+                // Never auto-retry a prompt blindly: it may already have been delivered.
+                // Text-only prompts that failed on the network go to the offline
+                // outbox instead; flush replays them through the receipts executor
+                // (intent dedupe) so a prompt that actually landed is not resent.
+                val trimmedText = text.trim()
+                val networkish = e is java.io.IOException ||
+                    (e is com.dshandroid.app.data.GatewayException && (e.httpStatus == null || e.httpStatus >= 500)) ||
+                    (e.message?.contains("timeout", ignoreCase = true) == true) ||
+                    (e.message?.contains("connect", ignoreCase = true) == true)
+                if (networkish && attachments.isEmpty() && trimmedText.isNotEmpty() && !trimmedText.startsWith("/")) {
+                    val queued = withContext(Dispatchers.IO) {
+                        outboxStore.append(
+                            com.dshandroid.app.data.cache.OutboxEntry(
+                                id = java.util.UUID.randomUUID().toString(),
+                                sessionId = sessionId, text = trimmedText,
+                                createdAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    reloadOutbox()
+                    _state.update {
+                        it.copy(chatError = if (queued) "No connection — prompt saved to outbox; it will send on reconnect." else (e.message ?: "send failed"))
+                    }
+                } else {
+                    _state.update { it.copy(chatError = e.message ?: "send failed") }
+                }
             } finally {
                 _state.update { it.copy(sending = false) }
             }
@@ -1049,6 +1083,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(lanPairing = false, lanError = e.message ?: "PAIRING_FAILED") }
             }
+        }
+    }
+
+    // ---------- offline outbox ----------
+
+    fun reloadOutbox() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = outboxStore.load()
+            _state.update { it.copy(outboxEntries = entries) }
+        }
+    }
+
+    fun flushOutbox() {
+        if (_state.value.outboxFlushing) return
+        val c = client ?: return
+        _state.update { it.copy(outboxFlushing = true) }
+        viewModelScope.launch {
+            try {
+                val entries = withContext(Dispatchers.IO) { outboxStore.load() }
+                for (entry in entries) {
+                    try {
+                        val content = listOf(ContentBlock.Text(entry.text))
+                        if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
+                            opsExecutor!!.execute("session.prompt", promptPayload(entry.sessionId, content), entry.sessionId)
+                        } else {
+                            c.prompt(entry.sessionId, content)
+                        }
+                        withContext(Dispatchers.IO) { outboxStore.remove(entry.id) }
+                    } catch (e: com.dshandroid.app.data.OperationsPendingException) {
+                        // Receipts journal now tracks this write; drop the outbox copy and stop.
+                        refreshPendingOps()
+                        withContext(Dispatchers.IO) { outboxStore.remove(entry.id) }
+                        break
+                    } catch (e: Exception) {
+                        break // head-of-line: keep order, retry on next reconnect/manual flush
+                    }
+                }
+                reloadOutbox()
+            } finally {
+                _state.update { it.copy(outboxFlushing = false) }
+            }
+        }
+    }
+
+    fun discardOutboxEntry(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            outboxStore.remove(id)
+            reloadOutbox()
         }
     }
 

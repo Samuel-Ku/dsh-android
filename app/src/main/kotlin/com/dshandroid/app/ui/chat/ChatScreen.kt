@@ -61,6 +61,7 @@ import com.dshandroid.app.data.goalText
 import com.dshandroid.app.data.parseMessage
 import com.dshandroid.app.data.planJson
 import com.dshandroid.app.data.todos
+import com.dshandroid.app.data.tokenUsageText
 import com.dshandroid.app.data.toolCall
 import com.dshandroid.app.data.toolResult
 import com.dshandroid.app.ui.AppUiState
@@ -102,7 +103,15 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(state.currentTitle.ifBlank { "Chat" }, maxLines = 1) },
+                title = {
+                    Column {
+                        Text(state.currentTitle.ifBlank { "Chat" }, maxLines = 1)
+                        val usage = remember(state.projections) { state.projections.tokenUsageText() }
+                        if (!usage.isNullOrBlank()) {
+                            Text(usage, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                    }
+                },
                 navigationIcon = { TextButton(onClick = onBack) { Text("‹") } },
                 actions = {
                     Box {
@@ -178,6 +187,21 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 onPick = { composerText = "/" + it.command + " " },
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
+            val sessionOutbox = state.outboxEntries.filter { it.sessionId == sessionId }
+            if (sessionOutbox.isNotEmpty()) {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                    sessionOutbox.take(3).forEach { entry ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Queued: ${entry.text.take(60)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1)
+                            TextButton(onClick = { vm.discardOutboxEntry(entry.id) }) { Text("✕") }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { vm.flushOutbox() },
+                        enabled = !state.outboxFlushing && !state.sending,
+                    ) { Text(if (state.outboxFlushing) "Sending queued…" else "Send queued (${sessionOutbox.size}) now") }
+                }
+            }
             Composer(
                 state = state, text = composerText, onTextChange = { composerText = it },
                 onSend = { text, attachments -> vm.send(sessionId, text, attachments) },
@@ -515,7 +539,40 @@ private fun Composer(
             }
         }
     }
+    var voiceError by remember { mutableStateOf<String?>(null) }
+    val speechLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val words = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+            val recognized = words?.firstOrNull()?.trim().orEmpty()
+            if (recognized.isNotEmpty()) {
+                onTextChange(if (text.isBlank()) recognized else text.trimEnd() + " " + recognized)
+            }
+        } else if (result.resultCode != android.app.Activity.RESULT_CANCELED) {
+            voiceError = "Voice input unavailable"
+        }
+    }
+    fun launchSpeech() {
+        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Speak your prompt")
+        }
+        runCatching { speechLauncher.launch(intent) }
+            .onFailure { voiceError = it.message ?: "Speech recognizer unavailable" }
+    }
+    val micPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) launchSpeech() else voiceError = "Microphone permission denied"
+    }
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
+        voiceError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (attachments.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 attachments.forEachIndexed { idx, att ->
@@ -531,6 +588,13 @@ private fun Composer(
         Row(verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = { launcher.launch("*/*") }) { Text("＋") }
             IconButton(onClick = onOpenBrowser) { Text("📁") }
+            IconButton(onClick = {
+                voiceError = null
+                val ctx = vm.getApplication<android.app.Application>()
+                if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) launchSpeech() else micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            }) { Text("🎤") }
             OutlinedTextField(
                 value = text, onValueChange = onTextChange,
                 placeholder = { Text("Message DSH…  (/ for commands)") },

@@ -184,6 +184,12 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var relayProfile by remember { mutableStateOf<com.dshandroid.app.ui.chat.ProfileRow?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
+    val pendingBySession = remember(state.pendingApprovals, state.pendingQuestions) {
+        val counts = mutableMapOf<String, Int>()
+        state.pendingApprovals.values.forEach { counts[it.sessionId] = (counts[it.sessionId] ?: 0) + 1 }
+        state.pendingQuestions.values.forEach { counts[it.sessionId] = (counts[it.sessionId] ?: 0) + 1 }
+        counts
+    }
     val visibleSessions = remember(state.sessions, query, state.pinnedIds, state.archivedIds, state.showArchived) {
         val q = query.trim()
         val base = if (state.showArchived) state.sessions.filter { it.sessionId in state.archivedIds }
@@ -243,6 +249,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
                                     Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
+                                    pendingBySession[session.sessionId]?.takeIf { it > 0 }?.let { count ->
+                                        Text("● $count", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                    }
                                     if (session.sessionId in state.archivedIds) {
                                         TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text("Unarchive") }
                                     } else {

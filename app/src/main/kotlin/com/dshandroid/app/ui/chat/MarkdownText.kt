@@ -53,12 +53,21 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color = Mat
 
 @Composable
 private fun CodeBlock(code: String, fg: Color) {
-    Text(
-        text = code.trimEnd('\n'),
-        color = fg,
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-        modifier = Modifier.padding(vertical = 4.dp),
-    )
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val trimmed = code.trimEnd('\n')
+    Column {
+        Text(
+            text = trimmed,
+            color = fg,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+        if (trimmed.isNotBlank()) {
+            androidx.compose.material3.TextButton(onClick = { clipboard.setText(AnnotatedString(trimmed)) }) {
+                Text("Copy code")
+            }
+        }
+    }
 }
 
 private fun expandHeadings(s: String): String {
