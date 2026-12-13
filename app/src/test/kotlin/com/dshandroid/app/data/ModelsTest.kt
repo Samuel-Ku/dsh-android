@@ -822,6 +822,76 @@ class ModelsTest {
     assertNull(parseDshAdminSummary(null))
   }
 
+  // -- Batch 7i: live-shape fixes (plugins runtime, admin systemd, stats precedence) --
+
+  @Test fun parsePluginsState_runtimeShape() {
+    val live = parsePluginsState(
+      obj(
+        """{"ok":true,"writable":true,"runtime":[{"id":"core","name":"Core","enabled":true,"phase":"ready"},{"id":"extra","enabled":false}]}"""
+      )
+    )
+    assertEquals(
+      listOf(
+        PluginInfo("Core", null, null, true),
+        PluginInfo("extra", null, null, false),
+      ),
+      live,
+    )
+    // items wins over runtime when both present; profiles is last fallback.
+    val both = parsePluginsState(
+      obj("""{"items":[{"name":"from-items"}],"runtime":[{"name":"from-runtime"}]}""")
+    )
+    assertEquals(listOf("from-items"), both.map { it.name })
+    // Empty items array falls through to runtime (live server shape).
+    val emptyItems = parsePluginsState(
+      obj("""{"items":[],"runtime":[{"id":"rt1","name":"FromRuntime","enabled":true}]}""")
+    )
+    assertEquals(listOf(PluginInfo("FromRuntime", null, null, true)), emptyItems)
+    // All empty -> empty; empty items+runtime fall through to profiles.
+    assertEquals(emptyList<PluginInfo>(), parsePluginsState(obj("""{"items":[],"runtime":[]}""")))
+    val profFallback = parsePluginsState(obj("""{"items":[],"runtime":[],"profiles":[{"name":"P"}]}"""))
+    assertEquals(listOf("P"), profFallback.map { it.name })
+    val profiles = parsePluginsState(obj("""{"profiles":[{"id":"pp","name":"Prof"}]}"""))
+    assertEquals(listOf("Prof"), profiles.map { it.name })
+  }
+
+  @Test fun parseDshAdminSummary_systemdShape() {
+    assertEquals(
+      "active · dsh-web.service",
+      parseDshAdminSummary(
+        obj("""{"supported":true,"running":true,"service":"dsh-web.service","state":"active","loadState":"loaded","activeState":"active","subState":"running","mainPid":42}""")
+      ),
+    )
+    assertEquals("running · svc", parseDshAdminSummary(obj("""{"running":true,"service":"svc"}""")))
+    assertEquals("active", parseDshAdminSummary(obj("""{"state":"active"}""")))
+    // Name/version logic still wins when present.
+    assertEquals(
+      "DSH Remote 2.0.0",
+      parseDshAdminSummary(obj("""{"name":"DSH Remote","version":"2.0.0","state":"active","service":"s"}""")),
+    )
+    // Service alone (no state, not running) is not recognizable.
+    assertNull(parseDshAdminSummary(obj("""{"service":"dsh-web.service"}""")))
+    assertNull(parseDshAdminSummary(obj("""{"running":false,"service":"s"}""")))
+  }
+
+  @Test fun parseHostDayStats_totalPrecedenceNoTripleCount() {
+    val live = parseHostDayStats(
+      obj(
+        """{"ok":true,"days":[{"date":"2026-12-13","peak":{"input":100,"output":50,"cacheRead":10,"cacheWrite":1,"cost":0.6},"off":{"input":20,"output":10,"cacheRead":2,"cacheWrite":0,"cost":0.4},"total":{"input":111,"output":55,"cacheRead":11,"cacheWrite":1,"cost":0.99},"byModel":{"m":{"input":9999,"output":9999}}}]}"""
+      )
+    )
+    // total bucket only: 111+55+11+1=178 (not peak+off+total=371); cost from total.
+    assertEquals(listOf(HostDayStat("2026-12-13", 178L, "0.99")), live)
+
+    val noTotal = parseHostDayStats(
+      obj(
+        """{"days":[{"date":"2026-12-13","peak":{"input":100,"output":50,"cacheRead":10,"cacheWrite":1,"cost":0.6},"off":{"input":20,"output":10,"cacheRead":2,"cacheWrite":0,"cost":0.4}}]}"""
+      )
+    )
+    // peak+off: tokens 161+32=193; cost 0.6+0.4=1.0 -> "1".
+    assertEquals(listOf(HostDayStat("2026-12-13", 193L, "1")), noTotal)
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

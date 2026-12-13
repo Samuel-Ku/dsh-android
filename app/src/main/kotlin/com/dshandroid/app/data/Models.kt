@@ -1016,14 +1016,36 @@ data class HostDayStat(val date: String, val tokensTotal: Long, val costText: St
 private val TOKEN_SUM_KEYS = setOf("input", "output", "cacheRead", "cacheWrite")
 private val COST_KEYS = listOf("cost", "totalCost", "costUsd")
 
+private fun directTokenSum(o: JsonObject): Long =
+  TOKEN_SUM_KEYS.sumOf { k ->
+    (o[k] as? JsonPrimitive)?.let { p ->
+      p.longOrNull ?: p.doubleOrNull?.toLong() ?: p.content.toLongOrNull() ?: 0L
+    } ?: 0L
+  }
+
+private fun hasDirectTokenKeys(o: JsonObject): Boolean =
+  TOKEN_SUM_KEYS.any { o[it] is JsonPrimitive }
+
 /**
- * Sums token numerics for one day: walks the day object and its `total`
- * bucket recursively (depth ≤ 3) collecting numeric leaves named
- * input/output/cacheRead/cacheWrite. The `byModel` subtree is skipped —
- * per-model breakdowns duplicate the day totals, counting them would
- * double-count. Numeric strings count too; anything else is ignored.
+ * Token total for one day with strict bucket precedence (live hosts report
+ * day = {peak:{...}, off:{...}, total:{...}, byModel:{...}} — summing all
+ * buckets triple-counts):
+ * 1) `total` bucket when it carries direct token fields;
+ * 2) peak + off direct fields;
+ * 3) direct day-level fields;
+ * 4) recursive fallback (depth ≤ 3, `byModel` subtree always skipped —
+ *    per-model breakdowns duplicate day totals).
+ * Numeric strings count; anything else is ignored.
  */
 private fun dayTokenSum(day: JsonObject): Long {
+  val total = day.obj("total")
+  if (total != null && hasDirectTokenKeys(total)) return directTokenSum(total)
+  val peak = day.obj("peak")
+  val off = day.obj("off")
+  if (peak != null || off != null) {
+    return (peak?.let { directTokenSum(it) } ?: 0L) + (off?.let { directTokenSum(it) } ?: 0L)
+  }
+  if (hasDirectTokenKeys(day)) return directTokenSum(day)
   var sum = 0L
   fun walk(el: JsonElement, depth: Int) {
     if (depth > 3) return
@@ -1046,13 +1068,22 @@ private fun dayTokenSum(day: JsonObject): Long {
   return sum
 }
 
+/**
+ * Day cost with bucket precedence: total.cost-family first, else
+ * peak.cost + off.cost summed, else day-level cost/totalCost/costUsd.
+ */
 private fun dayCost(day: JsonObject): Double? {
   fun num(o: JsonObject, k: String): Double? =
     (o[k] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.toDoubleOrNull() }
-  for (k in COST_KEYS) num(day, k)?.let { return it }
-  val total = day.obj("total") ?: return null
-  for (k in COST_KEYS) num(total, k)?.let { return it }
-  return null
+  fun costIn(o: JsonObject): Double? {
+    for (k in COST_KEYS) num(o, k)?.let { return it }
+    return null
+  }
+  day.obj("total")?.let { total -> costIn(total)?.let { return it } }
+  val peakCost = day.obj("peak")?.let { costIn(it) }
+  val offCost = day.obj("off")?.let { costIn(it) }
+  if (peakCost != null || offCost != null) return (peakCost ?: 0.0) + (offCost ?: 0.0)
+  return costIn(day)
 }
 
 private fun formatCost(v: Double): String =
@@ -1171,14 +1202,25 @@ data class PluginInfo(
   val enabled: Boolean,
 )
 
-/** Parses a plugins/state body {items:[{name,displayName,version,enabled}]}; nameless skipped. */
+/**
+ * Parses a plugins/state body. Live shape is {ok, writable, runtime:[{id,
+ * name, enabled, phase}]}; items/profiles arrays also accepted. The first
+ * NON-EMPTY array among items/runtime/profiles wins (live servers return
+ * items:[] alongside a populated runtime).
+ * Entry name falls back to id; entries with neither are skipped.
+ */
 fun parsePluginsState(el: JsonElement?): List<PluginInfo> {
   val arr = (el as? kotlinx.serialization.json.JsonArray)
-    ?: (el as? JsonObject)?.get("items") as? kotlinx.serialization.json.JsonArray
+    ?: (el as? JsonObject)?.let { o ->
+      listOf("items", "runtime", "profiles")
+        .firstNotNullOfOrNull { k -> (o[k] as? kotlinx.serialization.json.JsonArray)?.takeIf { it.isNotEmpty() } }
+    }
     ?: return emptyList()
   return arr.mapNotNull { item ->
     val o = item as? JsonObject ?: return@mapNotNull null
-    val name = o.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    val name = o.str("name")?.takeIf { it.isNotBlank() }
+      ?: o.str("id")?.takeIf { it.isNotBlank() }
+      ?: return@mapNotNull null
     PluginInfo(
       name = name,
       displayName = o.str("displayName"),
@@ -1213,9 +1255,10 @@ fun parseRelayStatusSummary(el: JsonObject?): String? {
 }
 
 /**
- * Best-effort one-line DSH admin identity, e.g. "DSH 1.2.3" or "DSH Remote 2.0.0".
- * Name from name/appName (default "DSH" when only a version is present),
- * version from version/dshVersion (string or number). Null when neither exists.
+ * Best-effort one-line DSH admin identity. Name/version form first
+ * ("DSH 1.2.3", "DSH Remote 2.0.0"); otherwise systemd shape
+ * ({state, service, running}) → "active · dsh-web.service".
+ * Null when nothing recognizable exists.
  */
 fun parseDshAdminSummary(el: JsonObject?): String? {
   if (el == null) return null
@@ -1223,8 +1266,17 @@ fun parseDshAdminSummary(el: JsonObject?): String? {
   val version = el.str("version")?.takeIf { it.isNotBlank() }
     ?: el.str("dshVersion")?.takeIf { it.isNotBlank() }
     ?: el.lng("version")?.toString()
-  if (name == null && version == null) return null
-  return listOfNotNull(name ?: "DSH", version).joinToString(" ")
+  if (name != null || version != null) {
+    val parts = mutableListOf<String>()
+    parts += name ?: "DSH"
+    version?.let { parts += it }
+    return parts.joinToString(" ")
+  }
+  var statePart = el.str("state")?.takeIf { it.isNotBlank() }
+  if (statePart == null && el.bool("running") == true) statePart = "running"
+  if (statePart == null) return null
+  val service = el.str("service")?.takeIf { it.isNotBlank() }
+  return listOfNotNull(statePart, service).joinToString(" · ")
 }
 
 // ---------------------------------------------------------------------------

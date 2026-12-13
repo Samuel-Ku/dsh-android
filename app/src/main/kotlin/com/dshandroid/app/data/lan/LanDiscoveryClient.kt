@@ -114,10 +114,28 @@ class LanDiscoveryClient(private val context: Context) {
       ?: throw LanDiscoveryException("WIFI_REQUIRED")
     val hosts = LinkedHashMap<String, LanHost>()
     var socket: DatagramSocket? = null
+    var processBound = false
     try {
       val transport = DatagramSocket(null)
       socket = transport
-      network.bindSocket(transport)
+      try {
+        network.bindSocket(transport)
+      } catch (e: Exception) {
+        // Some OEM/VPN combinations reject per-socket binding (EPERM) even with
+        // CHANGE_NETWORK_STATE granted. Fall back to binding the whole process
+        // to the Wi-Fi network for the duration of discovery; if that also
+        // fails, a plain socket pinned to the Wi-Fi interface address works
+        // because the LAN subnet route already points at wlan0.
+        android.util.Log.w("LanDiscovery", "bindSocket failed, falling back to bindProcessToNetwork", e)
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        if (manager != null && manager.bindProcessToNetwork(network)) {
+          processBound = true
+        } else {
+          // Plain socket: bind() to the Wi-Fi address below sources traffic
+          // from wlan0, and the LAN subnet route points there regardless of VPN.
+          android.util.Log.w("LanDiscovery", "bindProcessToNetwork failed, using plain socket bound to Wi-Fi address")
+        }
+      }
       transport.broadcast = true
       transport.soTimeout = 500
       transport.bind(InetSocketAddress(address.address, 0))
@@ -171,9 +189,13 @@ class LanDiscoveryClient(private val context: Context) {
     } catch (e: LanDiscoveryException) {
       throw e
     } catch (e: Exception) {
+      android.util.Log.e("LanDiscovery", "discover failed", e)
       throw LanDiscoveryException("DISCOVERY_FAILED")
     } finally {
       socket?.close()
+      if (processBound) {
+        context.getSystemService(ConnectivityManager::class.java)?.bindProcessToNetwork(null)
+      }
     }
   }
 
@@ -217,6 +239,7 @@ class LanDiscoveryClient(private val context: Context) {
     } catch (e: LanPairException) {
       throw e
     } catch (e: Exception) {
+      android.util.Log.e("LanDiscovery", "pair decrypt failed", e)
       throw LanPairException("PAIRING_FAILED")
     }
     val token = runCatching { json.parseToJsonElement(plaintext).jsonObject.str("token") }.getOrNull()
@@ -233,6 +256,7 @@ class LanDiscoveryClient(private val context: Context) {
     for (network in manager.allNetworks) {
       val caps = manager.getNetworkCapabilities(network) ?: continue
       if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+      if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
       val props = manager.getLinkProperties(network) ?: continue
       for (candidate in props.linkAddresses) {
         if (candidate.address is Inet4Address) return network to candidate

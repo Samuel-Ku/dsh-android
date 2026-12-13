@@ -306,22 +306,24 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { vm.loadScheduleHistory(task); historyOpen = true }) { Text("History") }
-                                TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text("Edit") }
+                                TextButton(onClick = { vm.loadScheduleHistory(task); historyOpen = true }) { Text("History", maxLines = 1) }
+                                TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text("Edit", maxLines = 1) }
                                 TextButton(
                                     onClick = { vm.runSchedule(task) },
                                     enabled = !state.scheduleSaving && !task.executionActive,
-                                ) { Text("Run now") }
+                                ) { Text("Run now", maxLines = 1) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (task.status == "active" || task.status == "paused") {
                                     TextButton(onClick = { vm.toggleSchedule(task) }, enabled = !state.scheduleSaving) {
-                                        Text(if (task.status == "active") "Pause" else "Resume")
+                                        Text(if (task.status == "active") "Pause" else "Resume", maxLines = 1)
                                     }
                                 }
                                 TextButton(
                                     onClick = { deleteConfirm = task },
                                     enabled = !state.scheduleSaving,
                                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                ) { Text("Delete") }
+                                ) { Text("Delete", maxLines = 1) }
                             }
                         }
                     }
@@ -369,10 +371,10 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { vm.checkDelivery(record) }) { Text("Check execution") }
+                                TextButton(onClick = { vm.checkDelivery(record) }) { Text("Check execution", maxLines = 1) }
                                 record.targetSessionId?.let { sid ->
                                     TextButton(onClick = { vm.openSession(sid); historyOpen = false; schedulesOpen = false }) {
-                                        Text("Open session")
+                                        Text("Open session", maxLines = 1)
                                     }
                                 }
                             }
