@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug variant only: also trust user-added CAs so a locally deployed
-     relay broker with a test CA can terminate the outer TLS leg during
-     manual QA. Release builds use the system-only main config. -->
+<!-- Debug variant only: also trust user-added CAs plus the bundled local
+     QA test CA (res/raw/qa_ca.crt, public cert only) so a locally deployed
+     relay broker can terminate the outer TLS leg during manual QA without
+     installing anything on the device. The test CA expires quickly and is
+     never in release builds, which use the system-only main config. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="user" />
+            <certificates src="@raw/qa_ca" />
         </trust-anchors>
     </base-config>
 </network-security-config>
