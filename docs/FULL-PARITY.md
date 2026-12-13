@@ -15,12 +15,17 @@ Status legend: **done** (shipped in Android MVP), **partial** (data layer ready 
 lead UI landing in parallel — see Batch 2), **missing**. Batch numbers refer to the
 batch plan at the end. Line counts are reference-repo lines.
 
-> **Status snapshot (after Batch 7b, commit `901d80a`):** Batches 1, 2, 2b, 3a, 3b, 3c,
-> 4, 5a, 5b, 6, 7a and 7b are shipped — per-row statuses below predate them and are kept
-> as the historical inventory. Known remaining gaps: admin page (admin-lite only via
-> diagnostics), full i18n coverage (EN + UK connect-screen base), host schedule UI,
-> announcement forms, GenUI blocks, screenshot markup (Phase 2 steal #9), always-allow
-> from notification (steal #1 extension). 139 unit tests green.
+> **Status snapshot (after Batch 7c + GenUI subset, commits `7b1630e`/`901d80a`):**
+> Batches 1, 2, 2b, 3a, 3b, 3c, 4, 5a, 5b, 6, 7a, 7b and 7c are shipped — per-row statuses
+> below predate them and are kept as the historical inventory. Live-verified on a real
+> gateway/phone: connect+onboarding, sessions (search/pin/archived), chat (streaming,
+> cost, tasks/context cards, tool rows, menu with all sheets), settings (notify prefs,
+> theme seeds), skills sheet (401 in test harness only — gateway/plugin token mismatch
+> of the throwaway instance, not an app bug). Known remaining gaps: admin write actions
+> (read-only diagnostics instead), full i18n coverage (EN + UK connect-screen base),
+> host schedule edits (read-only list shipped), announcement forms, GenUI full subset
+> (charts beyond bars, tabs/accordion/compare render as safe fallbacks), always-allow
+> from notification (host has no such outcome). 142 unit tests green.
 
 ## 1. Every `public/*.js` module (62 files)
 
