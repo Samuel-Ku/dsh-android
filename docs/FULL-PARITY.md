@@ -39,6 +39,8 @@ batch plan at the end. Line counts are reference-repo lines.
 > inner pinned TLS — debug build bundles the local test CA; release builds use
 > system trust only and need a publicly-certified broker front). Release 1.2.0 is
 > signed with the machine debug key for sideload distribution. Known remaining
+>
+> Full verified gap list with priorities: `docs/IMPLEMENTATION-BACKLOG.md`.
 > gaps are unchanged: admin write actions stay desktop-side, full i18n long-tail,
 > GenUI echart raw-option fallback, token-at-rest hardening (Keystore).
 
