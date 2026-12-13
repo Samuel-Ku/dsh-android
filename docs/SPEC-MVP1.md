@@ -1,9 +1,8 @@
 # Spec: DSH Android — iteration MVP+1 (desktop parity and polish)
 
 Status: ready-for-agent
-Note: no issue tracker is configured for this project yet. Run
-`/setup-matt-pocock-skills` to connect one, then publish this spec there
-with the `ready-for-agent` label. Until then this file is the canonical spec.
+Published to the issue tracker: https://github.com/Samuel-Ku/dsh-android/issues/2 (label: `ready-for-agent`).
+This file is kept in sync with that issue.
 Predecessor: the MVP spec (native client core, already shipped and verified
 live against a real gateway on a physical phone).
 

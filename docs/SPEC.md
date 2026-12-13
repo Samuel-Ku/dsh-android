@@ -1,9 +1,8 @@
 # Spec: DSH Android — native Android app for DeepSeek Harness
 
 Status: ready-for-agent
-Note: no issue tracker is configured for this project yet. Run
-`/setup-matt-pocock-skills` to connect one, then publish this spec there
-with the `ready-for-agent` label. Until then this file is the canonical spec.
+Published to the issue tracker: https://github.com/Samuel-Ku/dsh-android/issues/1 (label: `ready-for-agent`).
+This file is kept in sync with that issue.
 
 ## Problem Statement
 
