@@ -181,6 +181,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var diagOpen by remember { mutableStateOf(false) }
     var profilesOpen by remember { mutableStateOf(false) }
     var addProfileOpen by remember { mutableStateOf(false) }
+    var relayProfile by remember { mutableStateOf<com.dshandroid.app.ui.chat.ProfileRow?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
     val visibleSessions = remember(state.sessions, query, state.pinnedIds, state.archivedIds, state.showArchived) {
@@ -337,6 +338,49 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             onDelete = { vm.deleteProfile(it.id) },
             onAutoSelect = { vm.autoSelectProfile() },
             onDismiss = { profilesOpen = false },
+            onEditRelay = { relayProfile = it },
+        )
+    }
+    relayProfile?.let { profile ->
+        val existing = remember(profile.id) { vm.relayConfigFor(profile.id) }
+        var relayUrl by remember(profile.id) { mutableStateOf(existing?.relayUrl ?: "https://relay.example.com/relay/v1/e2ee") }
+        var routeToken by remember(profile.id) { mutableStateOf(existing?.routeToken ?: "") }
+        var certB64 by remember(profile.id) { mutableStateOf(existing?.certBase64 ?: "") }
+        var fingerprint by remember(profile.id) { mutableStateOf(existing?.fingerprint ?: "") }
+        var encrypted by remember(profile.id) { mutableStateOf(existing?.encrypted ?: true) }
+        AlertDialog(
+            onDismissRequest = { relayProfile = null },
+            title = { Text("E2EE relay — ${profile.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Paste the pairing values issued by the relay for ${profile.name}. Traffic goes through one persistent pinned-TLS channel; the profile address becomes ${com.dshandroid.app.data.lan.E2eeValidator.NAME}.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(relayUrl, { relayUrl = it }, label = { Text("Relay URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(routeToken, { routeToken = it }, label = { Text("Route token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Encrypted (TLS 1.3 pin)", modifier = Modifier.weight(1f))
+                        Switch(checked = encrypted, onCheckedChange = { encrypted = it })
+                    }
+                    if (encrypted) {
+                        OutlinedTextField(certB64, { certB64 = it }, label = { Text("Gateway certificate (Base64 DER)") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+                        OutlinedTextField(fingerprint, { fingerprint = it }, label = { Text("Certificate SHA-256 fingerprint (hex)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    state.profilesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setRelayConfig(
+                        profile.id,
+                        com.dshandroid.app.data.lan.RelayConfig(
+                            relayUrl = relayUrl.trim(), routeToken = routeToken.trim(),
+                            certBase64 = certB64.trim(), fingerprint = fingerprint.trim().lowercase(),
+                            encrypted = encrypted,
+                        ),
+                    )
+                    relayProfile = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { relayProfile = null }) { Text("Cancel") } },
         )
     }
     if (addProfileOpen) {

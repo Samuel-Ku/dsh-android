@@ -226,6 +226,7 @@ fun ProfilesSheet(
   onDelete: (ProfileRow) -> Unit,
   onAutoSelect: () -> Unit,
   onDismiss: () -> Unit,
+  onEditRelay: ((ProfileRow) -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -279,6 +280,7 @@ fun ProfilesSheet(
               canDelete = !isActive && profiles.size > 1,
               onSwitch = onSwitch,
               onDelete = onDelete,
+              onEditRelay = onEditRelay,
             )
           }
         }
@@ -294,6 +296,7 @@ private fun ProfileRowItem(
   canDelete: Boolean,
   onSwitch: (ProfileRow) -> Unit,
   onDelete: (ProfileRow) -> Unit,
+  onEditRelay: ((ProfileRow) -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
   Card(
@@ -332,6 +335,9 @@ private fun ProfileRowItem(
         ActiveChip()
       } else {
         TextButton(onClick = { onSwitch(profile) }) { Text("Switch") }
+      }
+      onEditRelay?.let { edit ->
+        TextButton(onClick = { edit(profile) }) { Text("E2EE") }
       }
       if (canDelete) {
         TextButton(

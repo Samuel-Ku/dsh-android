@@ -126,6 +126,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val notifyPrefsStore = com.dshandroid.app.data.cache.NotifyPrefsStore(cacheDir)
     private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
     private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
+    private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -144,6 +145,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val active = profilesStore.activeId()
             _state.update { it.copy(profiles = profiles, activeProfileId = active) }
+            // If the active profile is an E2EE relay profile, the plain client
+            // started above cannot reach it — restart with the pinned transport.
+            val activeProfile = profilesStore.loadActive()
+            if (activeProfile != null && relayStore.load(activeProfile.id) != null) {
+                withContext(Dispatchers.Main) {
+                    switchProfile(activeProfile.id)
+                }
+            }
         }
     }
 
@@ -175,7 +184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(profiles = updated, activeProfileId = profile.id) }
                 }
                 _state.update { it.copy(config = cfg, connecting = false) }
-                startClient(cfg, connectFlow = true)
+                startClient(cfg, connectFlow = true, profileId = _state.value.activeProfileId)
             } catch (e: Exception) {
                 _state.update { it.copy(connecting = false, connectError = e.message ?: e.javaClass.simpleName) }
             }
@@ -191,8 +200,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = AppUiState()
     }
 
-    private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean) {
-        val c = GatewayClient(cfg.baseUrl, cfg.token, cfg.clientId)
+    private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean, profileId: String? = null) {
+        val relayCfg = profileId?.let { relayStore.load(it) }
+        val c = if (relayCfg != null) {
+            val validationError = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
+            if (validationError != null) {
+                _state.update { it.copy(sessionsError = "E2EE config invalid: $validationError") }
+                return
+            }
+            val certDer = if (relayCfg.encrypted) {
+                runCatching { android.util.Base64.decode(relayCfg.certBase64, android.util.Base64.DEFAULT) }.getOrNull()
+            } else null
+            val factory = com.dshandroid.app.data.lan.E2eeSocketFactory(
+                relayUrl = relayCfg.relayUrl,
+                routeToken = relayCfg.routeToken,
+                certDer = certDer,
+                pin = relayCfg.fingerprint.takeIf { relayCfg.encrypted },
+                encrypted = relayCfg.encrypted,
+            )
+            GatewayClient(
+                baseUrl = "http://${com.dshandroid.app.data.lan.E2eeValidator.NAME}",
+                token = cfg.token,
+                clientId = cfg.clientId,
+                httpClientOverride = com.dshandroid.app.data.lan.e2eeOkHttpClient(factory),
+            )
+        } else {
+            GatewayClient(baseUrl = cfg.baseUrl, token = cfg.token, clientId = cfg.clientId)
+        }
         client = c
         opsExecutor = c.operationsExecutor(opsJournal)
         refreshPendingOps()
@@ -849,11 +883,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cfg = ConfigStore.Config(profile.baseUrl, profile.token, profile.clientId)
         _state.update { it.copy(config = cfg, activeProfileId = id, profilesError = null, connecting = false) }
         RemoteNotifyService.stop(getApplication())
-        startClient(cfg, connectFlow = true)
+        startClient(cfg, connectFlow = true, profileId = id)
     }
+
+    fun setRelayConfig(profileId: String, relayCfg: com.dshandroid.app.data.lan.RelayConfig) {
+        val error = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
+        if (error != null) {
+            _state.update { it.copy(profilesError = "E2EE config invalid: $error") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            relayStore.save(profileId, relayCfg)
+            // E2EE profiles address the gateway as the pinned inner hostname.
+            val profile = profilesStore.load().firstOrNull { it.id == profileId }
+            if (profile != null) {
+                profilesStore.upsert(profile.copy(baseUrl = "http://${com.dshandroid.app.data.lan.E2eeValidator.NAME}"))
+            }
+            _state.update { it.copy(profiles = profilesStore.load(), profilesError = null) }
+            withContext(Dispatchers.Main) {
+                if (_state.value.activeProfileId == profileId) switchProfile(profileId)
+            }
+        }
+    }
+
+    fun relayConfigFor(profileId: String): com.dshandroid.app.data.lan.RelayConfig? = relayStore.load(profileId)
 
     fun deleteProfile(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            relayStore.delete(id)
             val updated = profilesStore.delete(id)
             _state.update { it.copy(profiles = updated) }
         }

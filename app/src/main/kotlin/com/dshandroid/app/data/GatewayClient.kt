@@ -70,7 +70,12 @@ class GatewayException(
  *
  * [baseUrl] is stored verbatim except trailing slashes are trimmed.
  */
-class GatewayClient(baseUrl: String, private val token: String, private val clientId: String) : GatewayApi {
+class GatewayClient(
+  baseUrl: String,
+  private val token: String,
+  private val clientId: String,
+  httpClientOverride: OkHttpClient? = null,
+) : GatewayApi {
   private val base: String = normalizedBase(baseUrl)
 
   private val json = Json {
@@ -79,7 +84,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
     isLenient = true
   }
 
-  private val httpClient: OkHttpClient = OkHttpClient.Builder()
+  private val httpClient: OkHttpClient = httpClientOverride ?: OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)

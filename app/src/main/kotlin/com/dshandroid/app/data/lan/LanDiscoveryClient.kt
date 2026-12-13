@@ -227,6 +227,7 @@ class LanDiscoveryClient(private val context: Context) {
   // -- internals ---------------------------------------------------------------
 
   /** First Wi-Fi network carrying an IPv4 link address, or null. */
+  @Suppress("DEPRECATION") // allNetworks: no non-deprecated enumeration pre-API 31 callback flow
   private fun findWifi(): Pair<Network, LinkAddress>? {
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
     for (network in manager.allNetworks) {
