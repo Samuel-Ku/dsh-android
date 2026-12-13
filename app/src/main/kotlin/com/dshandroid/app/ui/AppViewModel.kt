@@ -88,6 +88,8 @@ data class AppUiState(
     val turnDiffLoading: Boolean = false,
     val turnDiffError: String? = null,
     val selectedDiffIndex: Int? = null,
+    val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
+    val checkingOpId: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -100,6 +102,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val cacheDir = java.io.File(app.cacheDir, "dsh_cache")
     private val cache = SessionCache(cacheDir)
     private val journal = ApprovalJournal(cacheDir)
+    private val opsJournal = com.dshandroid.app.data.cache.OperationsJournal(cacheDir)
+    private var opsExecutor: com.dshandroid.app.data.OperationsExecutor? = null
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -142,6 +146,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean) {
         val c = GatewayClient(cfg.baseUrl, cfg.token, cfg.clientId)
         client = c
+        opsExecutor = c.operationsExecutor(opsJournal)
+        refreshPendingOps()
         RemoteNotifyService.start(getApplication())
         refreshSessions()
         realtimeJob?.cancel()
@@ -408,7 +414,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     attachments.forEach { content += it }
                     if (trimmed.isNotEmpty()) content += ContentBlock.Text(trimmed)
                     if (content.isEmpty()) return@launch
-                    c.prompt(sessionId, content)
+                    if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
+                        val payload = promptPayload(sessionId, content)
+                        opsExecutor!!.execute("session.prompt", payload, sessionId)
+                    } else {
+                        c.prompt(sessionId, content)
+                    }
+                }
+            } catch (e: com.dshandroid.app.data.OperationsPendingException) {
+                refreshPendingOps()
+                _state.update {
+                    it.copy(chatError = "Result unconfirmed — this prompt may already have been sent. Check Pending operations before resending. Operation: ${e.operationId}")
                 }
             } catch (e: Exception) {
                 // Never auto-retry a prompt: it may already have been delivered.
@@ -459,6 +475,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             journal.clear()
             _state.update { it.copy(approvalRows = emptyList()) }
         }
+    }
+
+    // ---------- operations receipts ----------
+
+    private fun ContentBlock.toJson(): kotlinx.serialization.json.JsonObject =
+        kotlinx.serialization.json.buildJsonObject {
+            when (this@toJson) {
+                is ContentBlock.Text -> {
+                    put("type", kotlinx.serialization.json.JsonPrimitive("text"))
+                    put("text", kotlinx.serialization.json.JsonPrimitive(text))
+                }
+                is ContentBlock.Image -> {
+                    put("type", kotlinx.serialization.json.JsonPrimitive("image"))
+                    put("mediaType", kotlinx.serialization.json.JsonPrimitive(mediaType))
+                    put("data", kotlinx.serialization.json.JsonPrimitive(base64))
+                    name?.let { put("name", kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
+                is ContentBlock.File -> {
+                    put("type", kotlinx.serialization.json.JsonPrimitive("file"))
+                    put("receiptId", kotlinx.serialization.json.JsonPrimitive(receiptId))
+                }
+            }
+        }
+
+    private fun promptPayload(sessionId: String, content: List<ContentBlock>) =
+        kotlinx.serialization.json.buildJsonObject {
+            put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId))
+            put("mode", kotlinx.serialization.json.JsonPrimitive("queue"))
+            put("content", kotlinx.serialization.json.JsonArray(content.map { it.toJson() }))
+        }
+
+    fun refreshPendingOps() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rows = opsJournal.loadActive(System.currentTimeMillis())
+                .map { com.dshandroid.app.ui.chat.OpRow(it.id, it.method, it.sessionId, it.createdAt, it.phase, it.receiptMissing) }
+            _state.update { it.copy(opRows = rows) }
+        }
+    }
+
+    fun checkPendingOp(id: String) {
+        val exec = opsExecutor ?: return
+        _state.update { it.copy(checkingOpId = id) }
+        viewModelScope.launch {
+            try {
+                exec.check(id)
+            } catch (e: Exception) {
+                _state.update { it.copy(chatError = e.message) }
+            } finally {
+                _state.update { it.copy(checkingOpId = null) }
+                refreshPendingOps()
+            }
+        }
+    }
+
+    fun dismissPendingOp(id: String) {
+        opsExecutor?.dismiss(id)
+        refreshPendingOps()
     }
 
     // ---------- session extras / subagents / goal ----------

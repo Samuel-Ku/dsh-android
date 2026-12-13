@@ -40,6 +40,8 @@ data class HealthInfo(
   val service: String?,
   val status: String?,
   val upstreamOk: Boolean?,
+  /** True when capabilities.operations is a positive number (receipts supported). */
+  val operationsSupported: Boolean = false,
 )
 
 /**

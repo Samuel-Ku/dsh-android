@@ -86,6 +86,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var viewerImage by remember { mutableStateOf<String?>(null) }
     var approvalHistoryOpen by remember { mutableStateOf(false) }
     var inboxOpen by remember { mutableStateOf(false) }
+    var opsOpen by remember { mutableStateOf(false) }
     var turnDiffOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
@@ -115,6 +116,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Archive session") }, onClick = { menuOpen = false; vm.archiveSession(sessionId) })
                             DropdownMenuItem(text = { Text("Approval history") }, onClick = { menuOpen = false; vm.loadApprovalHistory(); approvalHistoryOpen = true })
                             DropdownMenuItem(text = { Text("File inbox") }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
+                            DropdownMenuItem(text = { Text("Pending operations") }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
                         }
                     }
                 },
@@ -231,6 +233,16 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onReject = { vm.rejectInbox(it) },
             onRefresh = { vm.loadInbox() },
             onDismiss = { inboxOpen = false },
+        )
+    }
+    if (opsOpen) {
+        OperationsSheet(
+            rows = state.opRows,
+            checkingId = state.checkingOpId,
+            onCheck = { vm.checkPendingOp(it.id) },
+            onDismiss = { vm.dismissPendingOp(it.id) },
+            onRefresh = { vm.refreshPendingOps() },
+            onDismissSheet = { opsOpen = false },
         )
     }
     if (turnDiffOpen) {

@@ -148,4 +148,12 @@ interface GatewayApi {
 
   /** Downloads an accepted inbox file by ticket (raw bytes, 64MiB cap). */
   suspend fun inboxDownload(id: String, ticket: String): ByteArray
+
+  // -- Batch 3c: operations receipts ------------------------------------------
+
+  /** True when the gateway health capabilities advertise operations receipts. */
+  suspend fun operationsSupported(): Boolean
+
+  /** Durable-write executor scoped to this client's base URL. */
+  fun operationsExecutor(journal: com.dshandroid.app.data.cache.OperationsJournal): OperationsExecutor
 }

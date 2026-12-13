@@ -1,5 +1,6 @@
 package com.dshandroid.app.data
 
+import com.dshandroid.app.data.cache.OperationsJournal
 import com.dshandroid.app.net.PollClient
 import com.dshandroid.app.net.RawFrame
 import com.dshandroid.app.net.TicketResult
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
@@ -112,6 +114,7 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
       service = service,
       status = obj.str("status"),
       upstreamOk = obj.bool("upstreamOk") ?: obj.bool("upstreamReachable"),
+      operationsSupported = operationsCapability(obj),
     )
   }
 
@@ -472,6 +475,60 @@ class GatewayClient(baseUrl: String, private val token: String, private val clie
       httpStatus = status,
       message = serverError ?: "$what failed: HTTP $status",
     )
+  }
+
+  // -- Batch 3c: operations receipts -------------------------------------------
+
+  override suspend fun operationsSupported(): Boolean = health().operationsSupported
+
+  /** Executor scoped to this client's base URL (see [opScopeHash]). */
+  override fun operationsExecutor(journal: OperationsJournal): OperationsExecutor =
+    operationsExecutor(journal, base)
+
+  /** Executor with an explicit scope base URL (defaults differ per gateway instance). */
+  fun operationsExecutor(journal: OperationsJournal, scopeBaseUrl: String): OperationsExecutor =
+    OperationsExecutor(HttpOperationsTransport(), journal, scope = opScopeHash(scopeBaseUrl))
+
+  private fun operationsCapability(healthObj: JsonObject): Boolean {
+    val cap = healthObj.obj("capabilities") ?: return false
+    val v = cap["operations"] as? JsonPrimitive ?: return false
+    if (!v.isString && v.content == "true") return true
+    return (v.doubleOrNull ?: v.content.toDoubleOrNull() ?: 0.0) > 0.0
+  }
+
+  /**
+   * OperationsTransport over this client's HTTP plumbing.
+   * POST/GET {base}/api/operations?id=<uuid>: 401 throws (fatal in executor),
+   * other non-2xx throw (ambiguous in executor), GET 404 returns null
+   * (receipt missing), malformed 200 bodies throw bad-op-response.
+   */
+  private inner class HttpOperationsTransport : OperationsTransport {
+    override suspend fun post(id: String, method: String, payload: JsonObject): OpStatus {
+      val (status, body) = httpPostJson(
+        "$base/api/operations?id=${enc(id)}",
+        buildJsonObject { put("method", method); put("payload", payload) },
+        timeoutMs = 45_000,
+      )
+      if (status == 401) throw GatewayException(code = "AUTH", httpStatus = 401, message = "Unauthorized")
+      if (status !in 200..299) {
+        throw GatewayException(code = "http-$status", httpStatus = status, message = "operations POST failed: HTTP $status")
+      }
+      val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      return parseOpStatus(obj)
+        ?: throw GatewayException(code = "bad-op-response", httpStatus = status, message = "Invalid operations response")
+    }
+
+    override suspend fun get(id: String): OpStatus? {
+      val (status, body) = httpGet("$base/api/operations?id=${enc(id)}", timeoutMs = 30_000)
+      if (status == 404) return null
+      if (status == 401) throw GatewayException(code = "AUTH", httpStatus = 401, message = "Unauthorized")
+      if (status !in 200..299) {
+        throw GatewayException(code = "http-$status", httpStatus = status, message = "operations GET failed: HTTP $status")
+      }
+      val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      return parseOpStatus(obj)
+        ?: throw GatewayException(code = "bad-op-response", httpStatus = status, message = "Invalid operations response")
+    }
   }
 
   // -- responses (approval / question) ---------------------------------------
