@@ -33,6 +33,17 @@ class RelayStoreTest {
     encrypted = false,
   )
 
+  @Test fun deviceSecretRoundtrip() {
+    val withSecret = enc.copy(deviceSecret = "s3cr3t-device-value", deviceId = "0123456789abcdef0123456789abcdef")
+    store.save("p1", withSecret)
+    assertEquals(withSecret, store.load("p1"))
+    assertEquals("s3cr3t-device-value", store.load("p1")?.deviceSecret)
+    assertEquals("0123456789abcdef0123456789abcdef", store.load("p1")?.deviceId)
+    store.save("p2", plain)
+    assertNull(store.load("p2")?.deviceSecret)
+    assertNull(store.load("p2")?.deviceId)
+  }
+
   @Test fun roundtripSaveLoadAll() {
     store.save("p1", enc)
     store.save("p2", plain)

@@ -267,7 +267,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 baseUrl = "http://${com.dshandroid.app.data.lan.E2eeValidator.NAME}",
                 token = cfg.token,
                 clientId = cfg.clientId,
-                httpClientOverride = com.dshandroid.app.data.lan.e2eeOkHttpClient(factory),
+                httpClientOverride = com.dshandroid.app.data.lan.e2eeOkHttpClient(factory, relayCfg.deviceSecret, relayCfg.deviceId),
             )
         } else {
             GatewayClient(baseUrl = cfg.baseUrl, token = cfg.token, clientId = cfg.clientId)

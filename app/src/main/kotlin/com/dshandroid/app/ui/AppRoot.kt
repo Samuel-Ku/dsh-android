@@ -453,6 +453,8 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         var certB64 by remember(profile.id) { mutableStateOf(existing?.certBase64 ?: "") }
         var fingerprint by remember(profile.id) { mutableStateOf(existing?.fingerprint ?: "") }
         var encrypted by remember(profile.id) { mutableStateOf(existing?.encrypted ?: true) }
+        var deviceSecret by remember(profile.id) { mutableStateOf(existing?.deviceSecret ?: "") }
+        var deviceId by remember(profile.id) { mutableStateOf(existing?.deviceId ?: "") }
         AlertDialog(
             onDismissRequest = { relayProfile = null },
             title = { Text("E2EE relay — ${profile.name}") },
@@ -461,6 +463,8 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     Text("Paste the pairing values issued by the relay for ${profile.name}. Traffic goes through one persistent pinned-TLS channel; the profile address becomes ${com.dshandroid.app.data.lan.E2eeValidator.NAME}.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(relayUrl, { relayUrl = it }, label = { Text("Relay URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(routeToken, { routeToken = it }, label = { Text("Route token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(deviceSecret, { deviceSecret = it }, label = { Text("Device secret (pairing v2, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(deviceId, { deviceId = it }, label = { Text("Device ID (pairing v2, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Encrypted (TLS 1.3 pin)", modifier = Modifier.weight(1f))
                         Switch(checked = encrypted, onCheckedChange = { encrypted = it })
@@ -479,7 +483,8 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         com.dshandroid.app.data.lan.RelayConfig(
                             relayUrl = relayUrl.trim(), routeToken = routeToken.trim(),
                             certBase64 = certB64.trim(), fingerprint = fingerprint.trim().lowercase(),
-                            encrypted = encrypted,
+                            encrypted = encrypted, deviceSecret = deviceSecret.trim().ifBlank { null },
+                            deviceId = deviceId.trim().ifBlank { null },
                         ),
                     )
                     relayProfile = null

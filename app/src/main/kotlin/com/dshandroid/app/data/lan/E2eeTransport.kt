@@ -31,6 +31,10 @@ data class RelayConfig(
   val certBase64: String,
   val fingerprint: String,
   val encrypted: Boolean = true,
+  /** Per-device pairing secret (v2), sent inner as X-DSH-Relay-Device. */
+  val deviceSecret: String? = null,
+  /** Device id from the pairing record; header value is `<deviceId>.<deviceSecret>`. */
+  val deviceId: String? = null,
 )
 
 /** Broker rejection during the relay upgrade (carries HTTP status + error code). */
@@ -359,12 +363,21 @@ class E2eeSocketFactory(
 }
 
 /** OkHttp client over the relay socket factory (same timeouts as GatewayClient). */
-fun e2eeOkHttpClient(factory: E2eeSocketFactory): OkHttpClient =
-  OkHttpClient.Builder()
+fun e2eeOkHttpClient(factory: E2eeSocketFactory, deviceSecret: String? = null, deviceId: String? = null): OkHttpClient {
+  val builder = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
     .pingInterval(20, TimeUnit.SECONDS)
     .retryOnConnectionFailure(false)
     .socketFactory(factory)
-    .build()
+  if (!deviceSecret.isNullOrBlank()) {
+    val deviceHeader = if (!deviceId.isNullOrBlank()) "$deviceId.$deviceSecret" else deviceSecret
+    builder.addInterceptor { chain ->
+      chain.proceed(
+        chain.request().newBuilder().header("X-DSH-Relay-Device", deviceHeader).build(),
+      )
+    }
+  }
+  return builder.build()
+}

@@ -80,7 +80,9 @@ class RelayStore(private val dir: File) {
     val fingerprint = str("fingerprint") ?: return null
     val encrypted = (o["encrypted"] as? kotlinx.serialization.json.JsonPrimitive)
       ?.takeIf { !it.isString }?.let { it.content == "true" } ?: true
-    return RelayConfig(relayUrl, routeToken, certBase64, fingerprint, encrypted)
+    val deviceSecret = str("deviceSecret")?.takeIf { it.isNotBlank() }
+    val deviceId = str("deviceId")?.takeIf { it.isNotBlank() }
+    return RelayConfig(relayUrl, routeToken, certBase64, fingerprint, encrypted, deviceSecret, deviceId)
   }
 
   private fun writeAll(map: Map<String, RelayConfig>) {
@@ -93,6 +95,8 @@ class RelayStore(private val dir: File) {
           put("certBase64", cfg.certBase64)
           put("fingerprint", cfg.fingerprint)
           put("encrypted", cfg.encrypted)
+          cfg.deviceSecret?.let { put("deviceSecret", it) }
+          cfg.deviceId?.let { put("deviceId", it) }
         })
       }
     }.toString()
