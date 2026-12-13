@@ -393,6 +393,12 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 null,
             ),
             com.dshandroid.app.ui.chat.DiagRow(
+                "Plugins",
+                if (state.plugins.isEmpty()) "?"
+                else "${state.plugins.size} installed · ${state.plugins.count { it.enabled }} enabled",
+                state.plugins.any { it.enabled },
+            ),
+            com.dshandroid.app.ui.chat.DiagRow(
                 "Host cost (7d)",
                 state.hostStats.mapNotNull { it.costText?.toDoubleOrNull() }.takeIf { it.isNotEmpty() }
                     ?.sum()?.let { "%.4f".format(it) } ?: "?",
@@ -512,7 +518,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             dismissButton = { TextButton(onClick = { addProfileOpen = false }) { Text("Cancel") } },
         )
     }
+    LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }
     if (createOpen) {
+        var selectedPreset by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { createOpen = false },
             title = { Text("New session") },
@@ -522,10 +530,28 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         Text("Your default workspace will be used.")
                     } else {
                         state.workspaces.forEach { ws ->
-                            TextButton(onClick = { createOpen = false; vm.createSession(ws.workspaceId) }) {
+                            TextButton(onClick = { createOpen = false; vm.createSession(ws.workspaceId, selectedPreset) }) {
                                 Text(ws.path, maxLines = 2)
                             }
                         }
+                    }
+                    if (state.agentPresets.isNotEmpty()) {
+                        Text("Conversation type", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                        TextButton(onClick = { selectedPreset = null }) {
+                            Text(if (selectedPreset == null) "● Host default" else "Host default")
+                        }
+                        state.agentPresets.forEach { preset ->
+                            TextButton(
+                                onClick = { selectedPreset = preset.id },
+                                enabled = !preset.broken,
+                            ) {
+                                val suffix = (if (preset.isDefault) " (host default)" else "") + if (preset.broken) " · unavailable" else ""
+                                Text((if (selectedPreset == preset.id) "● " else "") + preset.name + suffix, maxLines = 1)
+                            }
+                        }
+                        state.agentPresets.firstOrNull { it.id == selectedPreset }?.description
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3) }
                     }
                     var newPath by remember { mutableStateOf("") }
                     OutlinedTextField(
@@ -535,16 +561,16 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                     TextButton(
-                        onClick = { createOpen = false; vm.createWorkspaceAndSession(newPath) },
+                        onClick = { createOpen = false; vm.createWorkspaceAndSession(newPath, selectedPreset) },
                         enabled = newPath.isNotBlank(),
                     ) { Text("Create workspace & session") }
                 }
             },
             confirmButton = {
-                if (state.workspaces.isEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null) }) { Text("Create") }
+                if (state.workspaces.isEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text("Create") }
                 else TextButton(onClick = { createOpen = false }) { Text("Cancel") }
             },
-            dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null) }) { Text("Default workspace") } },
+            dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text("Default workspace") } },
         )
     }
 }

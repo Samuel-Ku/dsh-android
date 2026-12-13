@@ -255,10 +255,11 @@ class GatewayClient(
   }
 
   /** Creates a session by workspaceId (preferred) or raw cwd. Returns sessionId. */
-  override suspend fun createSession(workspaceId: String?, cwd: String?): String {
+  override suspend fun createSession(workspaceId: String?, cwd: String?, agentPreset: String?): String {
     val payload = buildJsonObject {
       if (workspaceId != null) put("workspaceId", workspaceId)
       else if (cwd != null) put("cwd", cwd)
+      if (!agentPreset.isNullOrBlank()) put("agentPreset", agentPreset.trim())
     }
     val value = rpc("session.create", payload) as? JsonObject
       ?: throw GatewayException(code = "bad-create-response", message = "Invalid session.create response")
@@ -729,6 +730,31 @@ class GatewayClient(
       })
     }
   }
+
+  // -- Batch 7f: schedule history / delivery / presets / plugins ------------------
+
+  override suspend fun scheduleHistory(id: String, limit: Int, before: String?): ScheduleHistoryPage {
+    val payload = buildJsonObject {
+      put("id", id)
+      put("limit", limit)
+      if (before != null) put("before", before)
+    }
+    return parseScheduleHistory(rpc("schedule.history", payload))
+  }
+
+  override suspend fun deliveryStatus(sessionId: String, messageId: String): String? {
+    val value = rpc("session.deliveryStatus", buildJsonObject {
+      put("sessionId", sessionId)
+      put("messageId", messageId)
+    })
+    return parseDeliveryStatus(value)
+  }
+
+  override suspend fun agentPresetsList(): List<AgentPreset> =
+    parseAgentPresets(rpc("agentPresets.list", JsonObject(emptyMap())))
+
+  override suspend fun pluginsState(): List<PluginInfo> =
+    parsePluginsState(remoteGet("/remote/api/plugins/state"))
 
   // -- responses (approval / question) ---------------------------------------
 

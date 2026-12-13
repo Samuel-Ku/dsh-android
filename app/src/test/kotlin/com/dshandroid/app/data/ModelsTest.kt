@@ -1,6 +1,7 @@
 package com.dshandroid.app.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +14,7 @@ class ModelsTest {
   private val json = Json { ignoreUnknownKeys = true }
 
   private fun obj(s: String): JsonObject = json.parseToJsonElement(s).let { it as JsonObject }
+  private fun el(s: String): JsonElement = json.parseToJsonElement(s)
 
   @Test fun parseSessionSummary_titleFromProjectionsOnly() {
     val item = obj(
@@ -701,6 +703,96 @@ class ModelsTest {
     assertEquals(listOf(2, 4), parseScheduleTask(obj("""{"id":"t11","weekdays":"2,4"}"""))!!.weekdays)
     assertNull(parseScheduleTask(obj("""{"title":"no id"}""")))
     assertNull(parseScheduleTask(null))
+  }
+
+  // -- Batch 7f: schedule history / delivery / presets / plugins ------------------
+
+  @Test fun parseScheduleHistory_shapes() {
+    val page = parseScheduleHistory(
+      obj(
+        """{"records":[{"messageId":"m1","targetSessionId":"s1","scheduledAt":1700000000000,"deliveredAt":"2023-11-14T22:13:20Z","prompt":"hi"},{"prompt":"no id"},{"messageId":"m2"}],"nextBefore":"cur-2","earlierRecordsPruned":true}"""
+      )
+    )
+    assertEquals(2, page.records.size)
+    assertEquals(DeliveryRecord("m1", "s1", 1_700_000_000_000L, 1_700_000_000_000L, "hi"), page.records[0])
+    assertEquals(DeliveryRecord("m2", null, null, null, null), page.records[1])
+    assertEquals("cur-2", page.nextBefore)
+    assertTrue(page.partial)
+
+    val unavailable = parseScheduleHistory(obj("""{"records":[],"earlierRecordsUnavailable":true}"""))
+    assertTrue(unavailable.partial)
+    assertNull(unavailable.nextBefore)
+    val clean = parseScheduleHistory(obj("""{"records":[]}"""))
+    assertFalse(clean.partial)
+    // Garbage time values parse to 0 via the shared time parser.
+    val garbled = parseScheduleHistory(obj("""{"records":[{"messageId":"m","scheduledAt":"soon"}]}"""))
+    assertEquals(0L, garbled.records[0].scheduledAt)
+  }
+
+  @Test fun parseScheduleHistory_missingRecordsThrows() {
+    for (bad in listOf("""{}""", """{"records":"broken"}""", """[]""")) {
+      try {
+        parseScheduleHistory(el(bad))
+        fail("expected GatewayException for $bad")
+      } catch (e: GatewayException) {
+        assertEquals("bad-schedule-history", e.code)
+      }
+    }
+    try {
+      parseScheduleHistory(null)
+      fail("expected GatewayException for null")
+    } catch (e: GatewayException) {
+      assertEquals("bad-schedule-history", e.code)
+    }
+  }
+
+  @Test fun parseDeliveryStatusShapes() {
+    assertEquals("delivered", parseDeliveryStatus(obj("""{"status":"delivered"}""")))
+    assertEquals("queued", parseDeliveryStatus(el("\"queued\"")))
+    assertNull(parseDeliveryStatus(obj("""{}""")))
+    assertNull(parseDeliveryStatus(obj("""{"status":42}""")))
+    assertNull(parseDeliveryStatus(null))
+  }
+
+  @Test fun parseAgentPresets_filterDedupeCap() {
+    val longId = "x".repeat(201)
+    val presets = parseAgentPresets(
+      obj(
+        """{"presets":[{"id":"p1","name":"Planner","description":"d","isDefault":true},{"id":"p1","name":"dupe"},{"id":"$longId"},{"name":"no-id"},{"id":"p2","broken":true}]}"""
+      )
+    )
+    assertEquals(
+      listOf(
+        AgentPreset("p1", "Planner", "d", true, false),
+        AgentPreset("p2", "p2", null, false, true),
+      ),
+      presets,
+    )
+    assertEquals(emptyList<AgentPreset>(), parseAgentPresets(obj("""{}""")))
+    assertEquals(emptyList<AgentPreset>(), parseAgentPresets(null))
+
+    val many = (0 until 105).joinToString(",") { """{"id":"p$it"}""" }
+    val capped = parseAgentPresets(el("""{"presets":[$many]}"""))
+    assertEquals(100, capped.size)
+    assertEquals("p0", capped.first().id)
+    assertEquals("p99", capped.last().id)
+  }
+
+  @Test fun parsePluginsState_shapes() {
+    val plugins = parsePluginsState(
+      obj(
+        """{"ok":true,"items":[{"name":"core","displayName":"Core","version":"1.2","enabled":true},{"name":"extra"},42,{"displayName":"nameless"}]}"""
+      )
+    )
+    assertEquals(
+      listOf(
+        PluginInfo("core", "Core", "1.2", true),
+        PluginInfo("extra", null, null, false),
+      ),
+      plugins,
+    )
+    assertEquals(emptyList<PluginInfo>(), parsePluginsState(obj("""{}""")))
+    assertEquals(emptyList<PluginInfo>(), parsePluginsState(null))
   }
 
   @Test fun parseFsList_defensiveVariants() {

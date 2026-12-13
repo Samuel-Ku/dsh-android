@@ -92,6 +92,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var skillsOpen by remember { mutableStateOf(false) }
     var schedulesOpen by remember { mutableStateOf(false) }
     var markupImage by remember { mutableStateOf<String?>(null) }
+    var historyOpen by remember { mutableStateOf(false) }
     var turnDiffOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
@@ -305,6 +306,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { vm.loadScheduleHistory(task); historyOpen = true }) { Text("History") }
                                 TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text("Edit") }
                                 TextButton(
                                     onClick = { vm.runSchedule(task) },
@@ -332,6 +334,59 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                     TextButton(onClick = { schedulesOpen = false }) { Text("Close") }
                 }
             },
+        )
+    }
+    if (historyOpen && state.historyTask != null) {
+        val page = state.scheduleHistoryPage
+        AlertDialog(
+            onDismissRequest = { historyOpen = false },
+            title = { Text("Delivery history · ${state.historyTask.title}", maxLines = 2) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    state.historyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (state.historyLoading) Text("Loading deliveries…")
+                    if (!state.historyLoading && page?.records.isNullOrEmpty()) Text("No saved deliveries.")
+                    page?.records?.forEach { record ->
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            val status = state.deliveryStatuses[record.messageId]
+                            Text(
+                                when (status) {
+                                    null -> "Delivered"
+                                    "checking" -> "Delivered · checking execution"
+                                    "pending" -> "Delivered · still in inbox"
+                                    "running" -> "Running"
+                                    "completed" -> "Turn completed"
+                                    "aborted" -> "Turn aborted"
+                                    "failed" -> "Turn failed or did not complete"
+                                    else -> "Delivered · execution unverified"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val sched = record.scheduledAt?.let { formatEpoch(it) }
+                            val deliv = record.deliveredAt?.let { formatEpoch(it) }
+                            Text("Scheduled: ${sched ?: "?"} · Delivered: ${deliv ?: "?"}", style = MaterialTheme.typography.bodySmall)
+                            record.prompt?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { vm.checkDelivery(record) }) { Text("Check execution") }
+                                record.targetSessionId?.let { sid ->
+                                    TextButton(onClick = { vm.openSession(sid); historyOpen = false; schedulesOpen = false }) {
+                                        Text("Open session")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    page?.let {
+                        if (it.partial) Text("Earlier records were pruned or are unavailable.", style = MaterialTheme.typography.bodySmall)
+                        if (it.nextBefore != null) {
+                            TextButton(onClick = { vm.loadMoreScheduleHistory() }) { Text("Load earlier records") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { historyOpen = false }) { Text("Close") } },
         )
     }
     deleteConfirm?.let { task ->
@@ -533,6 +588,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         )
     }
 }
+
+private fun formatEpoch(ms: Long): String =
+    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(ms))
 
 private fun extractPlanSteps(plan: kotlinx.serialization.json.JsonObject?): List<String> {
     val arr = plan?.get("steps") as? kotlinx.serialization.json.JsonArray ?: return emptyList()

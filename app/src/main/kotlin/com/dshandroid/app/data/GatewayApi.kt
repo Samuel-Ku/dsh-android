@@ -42,7 +42,7 @@ interface GatewayApi {
   suspend fun sendCommand(sessionId: String, text: String)
 
   /** Creates a session by workspaceId (preferred) or raw cwd. Returns the new sessionId. */
-  suspend fun createSession(workspaceId: String? = null, cwd: String? = null): String
+  suspend fun createSession(workspaceId: String? = null, cwd: String? = null, agentPreset: String? = null): String
 
   suspend fun cancelSession(sessionId: String)
 
@@ -233,4 +233,18 @@ interface GatewayApi {
     answers: List<AnnAnswer>,
     appVersion: String,
   ): Boolean
+
+  // -- Batch 7f: schedule history / delivery / presets / plugins -----------------
+
+  /** schedule.history page for one task (records newest-first per host order). */
+  suspend fun scheduleHistory(id: String, limit: Int = 10, before: String? = null): ScheduleHistoryPage
+
+  /** session.deliveryStatus for one delivered message; null status when unknown. */
+  suspend fun deliveryStatus(sessionId: String, messageId: String): String?
+
+  /** agentPresets.list catalog for session creation. */
+  suspend fun agentPresetsList(): List<AgentPreset>
+
+  /** Installed plugins state from the remote plugins API. */
+  suspend fun pluginsState(): List<PluginInfo>
 }

@@ -1078,6 +1078,117 @@ fun parseHostDayStats(el: JsonElement?): List<HostDayStat> {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 7f: schedule history, delivery status, agent presets, plugins state
+// ---------------------------------------------------------------------------
+
+data class DeliveryRecord(
+  val messageId: String,
+  val targetSessionId: String?,
+  val scheduledAt: Long?,
+  val deliveredAt: Long?,
+  val prompt: String?,
+)
+
+data class ScheduleHistoryPage(
+  val records: List<DeliveryRecord>,
+  val nextBefore: String?,
+  val partial: Boolean,
+)
+
+/**
+ * Parses a schedule.history value {records:[...], nextBefore?,
+ * earlierRecordsUnavailable?, earlierRecordsPruned?}. Records without a
+ * messageId are skipped; times accept epoch numbers or ISO strings.
+ * @throws GatewayException `bad-schedule-history` when records is missing/not an array.
+ */
+fun parseScheduleHistory(value: JsonElement?): ScheduleHistoryPage {
+  val o = value as? JsonObject
+  val arr = o?.get("records") as? kotlinx.serialization.json.JsonArray
+    ?: throw GatewayException(code = "bad-schedule-history", message = "schedule.history response has no records")
+  val records = arr.mapNotNull { el ->
+    val r = el as? JsonObject ?: return@mapNotNull null
+    val messageId = r.str("messageId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    DeliveryRecord(
+      messageId = messageId,
+      targetSessionId = r.str("targetSessionId"),
+      scheduledAt = r["scheduledAt"]?.let { parseTimeToEpochMs(it) },
+      deliveredAt = r["deliveredAt"]?.let { parseTimeToEpochMs(it) },
+      prompt = r.str("prompt"),
+    )
+  }
+  return ScheduleHistoryPage(
+    records = records,
+    nextBefore = o.str("nextBefore")?.takeIf { it.isNotBlank() },
+    partial = o.bool("earlierRecordsUnavailable") == true || o.bool("earlierRecordsPruned") == true,
+  )
+}
+
+/** Parses a session.deliveryStatus value: {status} object or bare status string. */
+fun parseDeliveryStatus(value: JsonElement?): String? = when (value) {
+  is JsonObject -> value.str("status")?.takeIf { it.isNotBlank() }
+  is JsonPrimitive -> value.contentOrNull?.takeIf { it.isNotBlank() }
+  else -> null
+}
+
+data class AgentPreset(
+  val id: String,
+  val name: String,
+  val description: String?,
+  val isDefault: Boolean,
+  val broken: Boolean,
+)
+
+/**
+ * Parses an agentPresets.list value {presets:[...]}. Missing array → empty.
+ * Ids must be non-blank and ≤200 chars; duplicates dropped after the first;
+ * at most 100 presets kept. Name falls back to id.
+ */
+fun parseAgentPresets(value: JsonElement?): List<AgentPreset> {
+  val arr = (value as? JsonObject)?.get("presets") as? kotlinx.serialization.json.JsonArray
+    ?: return emptyList()
+  val seen = HashSet<String>()
+  val out = mutableListOf<AgentPreset>()
+  for (el in arr) {
+    if (out.size >= 100) break
+    val p = el as? JsonObject ?: continue
+    val id = p.str("id") ?: continue
+    if (id.isBlank() || id.length > 200 || !seen.add(id)) continue
+    out += AgentPreset(
+      id = id,
+      name = p.str("name")?.takeIf { it.isNotBlank() } ?: id,
+      description = p.str("description"),
+      isDefault = p.bool("isDefault") ?: false,
+      broken = p.bool("broken") ?: false,
+    )
+  }
+  return out
+}
+
+data class PluginInfo(
+  val name: String,
+  val displayName: String?,
+  val version: String?,
+  val enabled: Boolean,
+)
+
+/** Parses a plugins/state body {items:[{name,displayName,version,enabled}]}; nameless skipped. */
+fun parsePluginsState(el: JsonElement?): List<PluginInfo> {
+  val arr = (el as? kotlinx.serialization.json.JsonArray)
+    ?: (el as? JsonObject)?.get("items") as? kotlinx.serialization.json.JsonArray
+    ?: return emptyList()
+  return arr.mapNotNull { item ->
+    val o = item as? JsonObject ?: return@mapNotNull null
+    val name = o.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    PluginInfo(
+      name = name,
+      displayName = o.str("displayName"),
+      version = o.str("version"),
+      enabled = o.bool("enabled") ?: false,
+    )
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 

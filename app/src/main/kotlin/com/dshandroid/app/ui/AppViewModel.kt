@@ -137,6 +137,13 @@ data class AppUiState(
     val annSeenIds: Set<String> = emptySet(),
     val annVotedIds: Set<String> = emptySet(),
     val annSubmitting: Boolean = false,
+    val agentPresets: List<com.dshandroid.app.data.AgentPreset> = emptyList(),
+    val scheduleHistoryPage: com.dshandroid.app.data.ScheduleHistoryPage? = null,
+    val historyTask: com.dshandroid.app.data.ScheduleTask? = null,
+    val historyLoading: Boolean = false,
+    val historyError: String? = null,
+    val deliveryStatuses: Map<String, String> = emptyMap(),
+    val plugins: List<com.dshandroid.app.data.PluginInfo> = emptyList(),
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -326,11 +333,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun createSession(workspaceId: String?) {
+    fun createSession(workspaceId: String?, agentPreset: String? = null) {
         val c = client ?: return
         viewModelScope.launch {
             try {
-                val id = c.createSession(workspaceId = workspaceId)
+                val id = c.createSession(workspaceId = workspaceId, agentPreset = agentPreset)
                 refreshSessions()
                 openSession(id)
             } catch (e: Exception) {
@@ -719,7 +726,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Create a workspace by path, then a session inside it (desktop parity). */
-    fun createWorkspaceAndSession(path: String) {
+    fun createWorkspaceAndSession(path: String, agentPreset: String? = null) {
         val c = client ?: return
         val clean = path.trim()
         if (clean.isEmpty()) return
@@ -727,7 +734,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ws = c.createWorkspace(clean)
                 refreshWorkspaces()
-                val id = c.createSession(workspaceId = ws.workspaceId)
+                val id = c.createSession(workspaceId = ws.workspaceId, agentPreset = agentPreset)
                 refreshSessions()
                 openSession(id)
             } catch (e: Exception) {
@@ -1054,6 +1061,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (cfg != null) refreshPendingOps()
                 loadHostStats()
+                loadPlugins()
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
@@ -1432,6 +1440,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(annSubmitting = false, announcementsError = e.message ?: "Vote failed") }
             }
+        }
+    }
+
+    // ---------- presets / schedule history / plugins ----------
+
+    fun loadAgentPresets() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.agentPresetsList() }
+                .onSuccess { _state.update { s -> s.copy(agentPresets = it) } }
+        }
+    }
+
+    fun loadScheduleHistory(task: com.dshandroid.app.data.ScheduleTask) {
+        val c = client ?: return
+        _state.update { it.copy(historyTask = task, historyLoading = true, historyError = null, scheduleHistoryPage = null) }
+        viewModelScope.launch {
+            runCatching { c.scheduleHistory(task.id) }
+                .onSuccess { _state.update { s -> s.copy(scheduleHistoryPage = it, historyLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(historyLoading = false, historyError = e.message ?: "History unavailable") } }
+        }
+    }
+
+    fun loadMoreScheduleHistory() {
+        val c = client ?: return
+        val task = _state.value.historyTask ?: return
+        val before = _state.value.scheduleHistoryPage?.nextBefore ?: return
+        viewModelScope.launch {
+            runCatching { c.scheduleHistory(task.id, before = before) }
+                .onSuccess { page ->
+                    _state.update { s ->
+                        val merged = (s.scheduleHistoryPage?.records ?: emptyList()) + page.records
+                        s.copy(scheduleHistoryPage = page.copy(records = merged.distinctBy { it.messageId }))
+                    }
+                }
+        }
+    }
+
+    fun checkDelivery(record: com.dshandroid.app.data.DeliveryRecord) {
+        val c = client ?: return
+        val sessionId = record.targetSessionId ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(deliveryStatuses = it.deliveryStatuses + (record.messageId to "checking")) }
+            val status = runCatching { c.deliveryStatus(sessionId, record.messageId) }.getOrNull() ?: "unverified"
+            _state.update { it.copy(deliveryStatuses = it.deliveryStatuses + (record.messageId to status)) }
+        }
+    }
+
+    fun loadPlugins() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.pluginsState() }
+                .onSuccess { _state.update { s -> s.copy(plugins = it) } }
         }
     }
 
