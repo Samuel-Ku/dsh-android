@@ -315,15 +315,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sessionsLoading = true, sessionsError = null) }
         viewModelScope.launch {
             try {
-                val list = try {
-                    withContext(Dispatchers.IO) { c.listSessions() }
-                } catch (e: Exception) {
-                    // Transient attach races (e.g. "already connected" while a
-                    // realtime channel settles) succeed on one quick retry.
-                    kotlinx.coroutines.delay(900)
-                    withContext(Dispatchers.IO) { c.listSessions() }
+                // Transient attach races (e.g. "already connected" while a
+                // realtime channel settles) succeed within a few retries.
+                var listAttempt = 0
+                var list: List<com.dshandroid.app.data.SessionSummary>? = null
+                while (list == null) {
+                    try {
+                        list = withContext(Dispatchers.IO) { c.listSessions() }
+                    } catch (e: Exception) {
+                        if (listAttempt++ >= 3) throw e
+                        kotlinx.coroutines.delay(800L shl listAttempt)
+                    }
                 }
-                val visible = list.filter { !it.blank && it.origin != "subagent" }
+                val sessionsList = list!!
+                val visible = sessionsList.filter { !it.blank && it.origin != "subagent" }
                     .sortedByDescending { maxOf(it.createdAt, it.updatedAt) }
                 withContext(Dispatchers.IO) { cache.saveSessions(visible) }
                 _state.update { s -> s.copy(sessions = visible, sessionsLoading = false) }

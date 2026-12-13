@@ -16,7 +16,7 @@ dotted RPC protocol (`/api/session.list`, `/api/session.history`,
 `/api/session.prompt`, `/api/respond`, `/api/events.mux|host`, long-poll
 fallback `/api/events.poll`), so no gateway changes are required.
 
-## Status (v1.1.0)
+## Status (v1.2.0)
 
 Shipped and live-verified against a real gateway on a physical phone:
 connect/onboarding, QR + Wi-Fi discovery with ECDH pairing, multi-profile
@@ -28,7 +28,7 @@ turn-diff viewer, skills center, announcements with poll forms,
 host schedules (full CRUD + delivery history), offline cache + outbox,
 operations receipts, peak reminders, E2EE relay profiles (persistent
 pinned-TLS transport), diagnostics with shareable report, voice input,
-screenshot markup, EN + UK main-surface strings. 174 unit tests.
+screenshot markup, EN + UK main-surface strings. 175 unit tests.
 
 E2EE was verified end-to-end against a locally deployed broker with a
 test CA: registry invite issuance, gateway enrollment over HTTPS, tunnel

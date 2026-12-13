@@ -27,6 +27,20 @@ batch plan at the end. Line counts are reference-repo lines.
 > (echart raw option objects) render as safe fallbacks, always-allow
 > from notification (host has no such outcome). Schedule history, session presets, plugins diagnostics (Batch 7f) and admin-lite
 > read status (Batch 7h) shipped. 170 unit tests green.
+>
+> **Update (v1.2.0, manual-QA rounds):** 175 unit tests green. Verified live on a real
+> phone/gateway since the snapshot above: GenUI `dsh-ui` rendering, offline outbox
+> queue+flush, voice input (recognizer result inserted into composer), image
+> viewer + markup round-trip, background approval notifications with Allow once
+> **and** Reject from the shade, LAN pairing protocol against real gateway code
+> (UDP broadcast itself is filtered by the test AP's client isolation; unicast and
+> the full crypto handshake verified), and E2EE relay connect from the phone
+> against a locally deployed broker (enrollment, tunnel, per-device pairing,
+> inner pinned TLS — debug build bundles the local test CA; release builds use
+> system trust only and need a publicly-certified broker front). Release 1.2.0 is
+> signed with the machine debug key for sideload distribution. Known remaining
+> gaps are unchanged: admin write actions stay desktop-side, full i18n long-tail,
+> GenUI echart raw-option fallback, token-at-rest hardening (Keystore).
 
 ## 1. Every `public/*.js` module (62 files)
 

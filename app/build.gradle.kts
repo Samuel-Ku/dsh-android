@@ -11,12 +11,16 @@ android {
     applicationId = "com.dshandroid.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1.0"
+    versionCode = 3
+    versionName = "1.2.0"
   }
 
   buildTypes {
     release {
+      // Sideload distribution signed with the machine debug key for now
+      // (see README release notes); swap in a dedicated upload keystore
+      // before any public store distribution.
+      signingConfig = signingConfigs.getByName("debug")
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
