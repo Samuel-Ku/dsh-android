@@ -49,7 +49,7 @@ import androidx.compose.ui.window.DialogProperties
  * @param onDismiss Called when the viewer should be closed.
  */
 @Composable
-fun ImageViewerDialog(base64: String, onDismiss: () -> Unit) {
+fun ImageViewerDialog(base64: String, onDismiss: () -> Unit, onMarkup: (() -> Unit)? = null) {
     // Decode once per base64 key: recompositions (e.g. while pinching) reuse
     // the cached bitmap instead of re-decoding on every frame.
     val bitmap = remember(base64) { decodeBase64Bitmap(base64) }
@@ -118,6 +118,17 @@ fun ImageViewerDialog(base64: String, onDismiss: () -> Unit) {
                 )
             }
 
+            if (onMarkup != null && bitmap != null) {
+                TextButton(
+                    onClick = onMarkup,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(8.dp),
+                ) {
+                    Text(text = "✎ Markup", color = Color.White)
+                }
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier

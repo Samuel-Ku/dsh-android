@@ -1,5 +1,7 @@
 package com.dshandroid.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -31,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -328,6 +332,23 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     PrefRow("Notify when a turn finishes", p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
                     PrefRow("Silence alerts while app is open", p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
                     PrefRow("Peak-pricing reminders", p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    Text("Theme seed (applies on restart)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                        com.dshandroid.app.ui.theme.ThemeSeedOptions.forEachIndexed { idx, (name, argb) ->
+                            val selected = state.themeSeed == idx
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(if (argb == 0L) MaterialTheme.colorScheme.surfaceVariant else androidx.compose.ui.graphics.Color(argb))
+                                    .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape) else Modifier)
+                                    .clickable { vm.setThemeSeed(idx) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) Text("✓", color = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                    }
                     TextButton(onClick = { vm.refreshDiagnostics(); diagOpen = true }) { Text("Diagnostics…") }
                     TextButton(onClick = { profilesOpen = true }) { Text("Gateways…") }
                     TextButton(onClick = { addProfileOpen = true }) { Text("Add gateway…") }
@@ -361,6 +382,17 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             com.dshandroid.app.ui.chat.DiagRow("Sessions", "${state.sessions.size} (cached ${state.diagCachedSessions})", null),
             com.dshandroid.app.ui.chat.DiagRow("Cached events (current)", state.diagCachedEvents.toString(), null),
             com.dshandroid.app.ui.chat.DiagRow("Pending operations", state.diagPendingOps.toString(), state.diagPendingOps == 0),
+            com.dshandroid.app.ui.chat.DiagRow(
+                "Host tokens (7d)",
+                state.hostStats.sumOf { it.tokensTotal }.toString(),
+                null,
+            ),
+            com.dshandroid.app.ui.chat.DiagRow(
+                "Host cost (7d)",
+                state.hostStats.mapNotNull { it.costText?.toDoubleOrNull() }.takeIf { it.isNotEmpty() }
+                    ?.sum()?.let { "%.4f".format(it) } ?: "?",
+                null,
+            ),
         )
         com.dshandroid.app.ui.chat.DiagnosticsSheet(
             title = "Diagnostics",

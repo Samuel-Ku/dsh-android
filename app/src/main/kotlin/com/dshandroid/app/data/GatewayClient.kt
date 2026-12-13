@@ -596,6 +596,23 @@ class GatewayClient(
     return obj
   }
 
+  // -- Batch 7c: host schedule + stats -------------------------------------------
+
+  override suspend fun scheduleList(limit: Int, offset: Int): SchedulePage {
+    val value = rpc("schedule.list", buildJsonObject {
+      put("limit", limit)
+      put("offset", offset)
+    })
+    return parseSchedulePage(value)
+  }
+
+  override suspend fun hostStatsSummary(days: Int): List<HostDayStat> {
+    val (status, body) = httpGet("$base/stats/summary?days=$days", timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("stats summary", status, body)
+    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+    return parseHostDayStats(parsed)
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**

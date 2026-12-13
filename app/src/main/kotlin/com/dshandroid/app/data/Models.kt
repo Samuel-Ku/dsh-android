@@ -1,5 +1,6 @@
 package com.dshandroid.app.data
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -740,6 +741,118 @@ fun parseSkillDetail(el: JsonElement?): SkillDetail {
     content = o.str("content"),
     truncated = o.bool("truncated") ?: false,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Batch 7c: host schedule + stats summary
+// ---------------------------------------------------------------------------
+
+data class ScheduleTask(
+  val id: String,
+  val title: String,
+  val prompt: String?,
+  val kind: String?,
+  val status: String?,
+  val scheduledAt: String?,
+  val target: String?,
+  val timeZone: String?,
+  val updatedAt: Long?,
+  val executionActive: Boolean,
+)
+
+data class SchedulePage(val items: List<ScheduleTask>, val total: Int)
+
+/**
+ * Parses a schedule.list value {items:[...], total}. Id-less items skipped;
+ * title falls back prompt.take(40) → id.take(8); missing total → items.size.
+ */
+fun parseSchedulePage(value: JsonElement?): SchedulePage {
+  val o = value as? JsonObject ?: return SchedulePage(emptyList(), 0)
+  val arr = o["items"] as? kotlinx.serialization.json.JsonArray ?: return SchedulePage(emptyList(), 0)
+  val items = arr.mapNotNull { el ->
+    val t = el as? JsonObject ?: return@mapNotNull null
+    val id = t.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    val prompt = t.str("prompt")
+    ScheduleTask(
+      id = id,
+      title = t.str("title") ?: prompt?.take(40) ?: id.take(8),
+      prompt = prompt,
+      kind = t.str("kind"),
+      status = t.str("status"),
+      scheduledAt = t.str("scheduledAt"),
+      target = t.str("target"),
+      timeZone = t.str("timeZone"),
+      updatedAt = t.lng("updatedAt"),
+      executionActive = t.bool("executionActive") ?: false,
+    )
+  }
+  return SchedulePage(items = items, total = o.lng("total")?.toInt() ?: items.size)
+}
+
+data class HostDayStat(val date: String, val tokensTotal: Long, val costText: String?)
+
+private val TOKEN_SUM_KEYS = setOf("input", "output", "cacheRead", "cacheWrite")
+private val COST_KEYS = listOf("cost", "totalCost", "costUsd")
+
+/**
+ * Sums token numerics for one day: walks the day object and its `total`
+ * bucket recursively (depth ≤ 3) collecting numeric leaves named
+ * input/output/cacheRead/cacheWrite. The `byModel` subtree is skipped —
+ * per-model breakdowns duplicate the day totals, counting them would
+ * double-count. Numeric strings count too; anything else is ignored.
+ */
+private fun dayTokenSum(day: JsonObject): Long {
+  var sum = 0L
+  fun walk(el: JsonElement, depth: Int) {
+    if (depth > 3) return
+    when (el) {
+      is JsonObject -> for ((k, v) in el) {
+        if (k == "byModel") continue
+        if (k in TOKEN_SUM_KEYS) {
+          (v as? JsonPrimitive)?.let { p ->
+            sum += p.longOrNull ?: p.doubleOrNull?.toLong() ?: p.content.toLongOrNull() ?: 0L
+          }
+        } else {
+          walk(v, depth + 1)
+        }
+      }
+      is kotlinx.serialization.json.JsonArray -> for (item in el) walk(item, depth + 1)
+      else -> Unit
+    }
+  }
+  walk(day, 0)
+  return sum
+}
+
+private fun dayCost(day: JsonObject): Double? {
+  fun num(o: JsonObject, k: String): Double? =
+    (o[k] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.toDoubleOrNull() }
+  for (k in COST_KEYS) num(day, k)?.let { return it }
+  val total = day.obj("total") ?: return null
+  for (k in COST_KEYS) num(total, k)?.let { return it }
+  return null
+}
+
+private fun formatCost(v: Double): String =
+  String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+
+/**
+ * Parses a /stats/summary body {days:[...]} (bare arrays also accepted).
+ * Malformed input yields an empty list — never throws. See [dayTokenSum]
+ * for the token accounting rules and [dayCost] for cost extraction.
+ */
+fun parseHostDayStats(el: JsonElement?): List<HostDayStat> {
+  val arr = (el as? JsonArray)
+    ?: (el as? JsonObject)?.get("days") as? JsonArray
+    ?: return emptyList()
+  return arr.mapNotNull { item ->
+    val day = item as? JsonObject ?: return@mapNotNull null
+    HostDayStat(
+      date = day.str("date") ?: "",
+      tokensTotal = dayTokenSum(day),
+      costText = dayCost(day)?.let { formatCost(it) },
+    )
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -498,6 +498,57 @@ class ModelsTest {
     assertEquals(SkillDetail(null, "c", false), parseSkillDetail(obj("""{"content":"c"}""")))
   }
 
+  // -- Batch 7c: schedule + stats parsing ---------------------------------------
+
+  @Test fun parseSchedulePage_shapesAndFallbacks() {
+    val longPrompt = "p".repeat(50)
+    val page = parseSchedulePage(
+      obj(
+        """{"total":9,"items":[{"id":"t1","title":"Nightly","prompt":"do x","kind":"cron","status":"active","scheduledAt":"2026-01-01T02:00:00Z","target":"sess-1","timeZone":"Europe/Warsaw","updatedAt":12345,"executionActive":true},{"id":"t2","prompt":"$longPrompt"},{"id":"t3"},{"title":"no id"},{"id":"  "},42]}"""
+      )
+    )
+    assertEquals(9, page.total)
+    assertEquals(3, page.items.size)
+    assertEquals(
+      ScheduleTask("t1", "Nightly", "do x", "cron", "active", "2026-01-01T02:00:00Z", "sess-1", "Europe/Warsaw", 12345L, true),
+      page.items[0],
+    )
+    assertEquals(longPrompt.take(40), page.items[1].title)
+    assertEquals("t3", page.items[2].title)
+    assertEquals(false, page.items[2].executionActive)
+
+    // Missing total -> items.size; missing items -> empty page.
+    assertEquals(1, parseSchedulePage(obj("""{"items":[{"id":"x"}]}""")).total)
+    assertEquals(SchedulePage(emptyList(), 0), parseSchedulePage(obj("""{}""")))
+    assertEquals(SchedulePage(emptyList(), 0), parseSchedulePage(null))
+  }
+
+  @Test fun parseHostDayStats_sumsAndCosts() {
+    val stats = parseHostDayStats(
+      obj(
+        """{"ok":true,"days":[{"date":"2026-12-12","input":100,"output":200,"cacheRead":30,"cacheWrite":4,"cost":1.23456,"byModel":{"m1":{"total":{"input":9999,"output":9999}}}},{"date":"2026-12-13","total":{"input":"50","output":60},"totalCost":2.0},{"date":"2026-12-14","usage":{"input":7,"output":8},"costUsd":"0.5000"},42]}"""
+      )
+    )
+    assertEquals(3, stats.size)
+    // Day-level sum only; byModel subtree ignored (no double-count).
+    assertEquals(HostDayStat("2026-12-12", 334L, "1.2346"), stats[0])
+    // total bucket + totalCost at day level; "%.4f" trimmed -> "2".
+    assertEquals(HostDayStat("2026-12-13", 110L, "2"), stats[1])
+    // Recursive nested usage found within depth; string cost parsed + trimmed.
+    assertEquals(HostDayStat("2026-12-14", 15L, "0.5"), stats[2])
+  }
+
+  @Test fun parseHostDayStats_malformedIsEmpty() {
+    assertEquals(emptyList<HostDayStat>(), parseHostDayStats(null))
+    assertEquals(emptyList<HostDayStat>(), parseHostDayStats(obj("""{"days":"broken"}""")))
+    assertEquals(emptyList<HostDayStat>(), parseHostDayStats(json.parseToJsonElement("\"nope\"")))
+    // Bare array accepted; missing date -> "".
+    assertEquals(
+      listOf(HostDayStat("", 5L, null)),
+      parseHostDayStats(json.parseToJsonElement("""[{"input":5}]""")),
+    )
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

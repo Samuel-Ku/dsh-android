@@ -124,6 +124,11 @@ data class AppUiState(
     val skillDetailError: String? = null,
     val atRefEntries: List<com.dshandroid.app.data.FsEntryData> = emptyList(),
     val atRefsSessionId: String? = null,
+    val themeSeed: Int = 0,
+    val scheduleTasks: List<com.dshandroid.app.data.ScheduleTask> = emptyList(),
+    val schedulesLoading: Boolean = false,
+    val schedulesError: String? = null,
+    val hostStats: List<com.dshandroid.app.data.HostDayStat> = emptyList(),
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -148,7 +153,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
 
     init {
-        _state.update { it.copy(onboardingSeen = store.onboardingSeen) }
+        _state.update { it.copy(onboardingSeen = store.onboardingSeen, themeSeed = store.themeSeed) }
         _state.value.config?.let { startClient(it, connectFlow = true) }
         viewModelScope.launch(Dispatchers.IO) {
             var profiles = profilesStore.load()
@@ -1034,6 +1039,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 if (cfg != null) refreshPendingOps()
+                loadHostStats()
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
@@ -1221,6 +1227,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
+        }
+    }
+
+    // ---------- theme / schedules / host stats ----------
+
+    fun setThemeSeed(index: Int) {
+        store.themeSeed = index
+        _state.update { it.copy(themeSeed = index) }
+    }
+
+    fun loadSchedules() {
+        val c = client ?: return
+        _state.update { it.copy(schedulesLoading = true, schedulesError = null) }
+        viewModelScope.launch {
+            runCatching { c.scheduleList() }
+                .onSuccess { page -> _state.update { it.copy(scheduleTasks = page.items, schedulesLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(schedulesLoading = false, schedulesError = e.message ?: "Schedules unavailable") } }
+        }
+    }
+
+    fun loadHostStats() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.hostStatsSummary(7) }
+                .onSuccess { _state.update { s -> s.copy(hostStats = it) } }
         }
     }
 

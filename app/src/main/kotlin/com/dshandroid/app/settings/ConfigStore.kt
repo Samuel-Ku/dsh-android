@@ -39,6 +39,11 @@ class ConfigStore(context: Context) {
             prefs.edit().putString(KEY_INBOX_KEY, it).apply()
         }
 
+    /** Theme seed index (0 = default scheme). Applied on app restart. */
+    var themeSeed: Int
+        get() = prefs.getInt(KEY_THEME_SEED, 0)
+        set(value) { prefs.edit().putInt(KEY_THEME_SEED, value).apply() }
+
     var onboardingSeen: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
         set(value) { prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, value).apply() }
@@ -53,5 +58,6 @@ class ConfigStore(context: Context) {
         const val KEY_CLIENT_ID = "client_id"
         const val KEY_INBOX_KEY = "inbox_key"
         const val KEY_ONBOARDING_SEEN = "onboarding_seen"
+        const val KEY_THEME_SEED = "theme_seed"
     }
 }

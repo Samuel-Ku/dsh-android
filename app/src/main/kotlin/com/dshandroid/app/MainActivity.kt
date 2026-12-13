@@ -23,8 +23,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestNotificationPermissionIfConfigured()
+        val seedIdx = ConfigStore(this).themeSeed
+        val seedColor = com.dshandroid.app.ui.theme.ThemeSeedOptions.getOrNull(seedIdx)
+            ?.second?.takeIf { it != 0L }?.let { androidx.compose.ui.graphics.Color(it) }
         setContent {
-            DSHAndroidTheme(dynamicColor = true) {
+            DSHAndroidTheme(dynamicColor = true, seedColor = seedColor) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     AppRoot()
                 }

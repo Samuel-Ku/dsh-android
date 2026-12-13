@@ -40,20 +40,38 @@ private val LightColorScheme = lightColorScheme(
     tertiary = tertiaryLight
 )
 
+/** Settings theme seeds: index 0 = default scheme; others tint primary family. */
+val ThemeSeedOptions: List<Pair<String, Long>> = listOf(
+    "Default" to 0L,
+    "Teal" to 0xFF00696D,
+    "Purple" to 0xFF6750A4,
+    "Rose" to 0xFF984062,
+    "Green" to 0xFF4C662B,
+)
+
 @Composable
 fun DSHAndroidTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     // Dynamic color is available on Android 12+
     dynamicColor: Boolean = false,
+    seedColor: androidx.compose.ui.graphics.Color? = null,
     content: @Composable () -> Unit
 ) {
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val colorScheme = when {
+        seedColor != null -> baseScheme.copy(
+            primary = seedColor,
+            secondary = seedColor,
+            tertiary = seedColor,
+            primaryContainer = seedColor.copy(alpha = 0.35f),
+            secondaryContainer = seedColor.copy(alpha = 0.35f),
+            tertiaryContainer = seedColor.copy(alpha = 0.35f),
+        )
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        else -> baseScheme
     }
 
     MaterialTheme(

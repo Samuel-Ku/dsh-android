@@ -187,4 +187,12 @@ interface GatewayApi {
 
   /** One skill's detail + body text (possibly truncated by the host). */
   suspend fun skillsCenterRead(id: String): SkillDetail
+
+  // -- Batch 7c: host schedule + stats ------------------------------------------
+
+  /** schedule.list page (host automations). */
+  suspend fun scheduleList(limit: Int = 50, offset: Int = 0): SchedulePage
+
+  /** GET /stats/summary?days=N — per-day token/cost totals (empty on malformed body). */
+  suspend fun hostStatsSummary(days: Int = 7): List<HostDayStat>
 }

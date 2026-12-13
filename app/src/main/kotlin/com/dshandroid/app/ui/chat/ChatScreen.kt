@@ -89,6 +89,8 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var inboxOpen by remember { mutableStateOf(false) }
     var opsOpen by remember { mutableStateOf(false) }
     var skillsOpen by remember { mutableStateOf(false) }
+    var schedulesOpen by remember { mutableStateOf(false) }
+    var markupImage by remember { mutableStateOf<String?>(null) }
     var turnDiffOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
@@ -128,6 +130,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("File inbox") }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
                             DropdownMenuItem(text = { Text("Pending operations") }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
                             DropdownMenuItem(text = { Text("Skills") }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
+                            DropdownMenuItem(text = { Text("Schedules") }, onClick = { menuOpen = false; vm.loadSchedules(); schedulesOpen = true })
                         }
                     }
                 },
@@ -260,7 +263,50 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { presetsManageOpen = false },
         )
     }
-    viewerImage?.let { b64 -> ImageViewerDialog(base64 = b64, onDismiss = { viewerImage = null }) }
+    viewerImage?.let { b64 ->
+        ImageViewerDialog(base64 = b64, onDismiss = { viewerImage = null }, onMarkup = { markupImage = b64 })
+    }
+    markupImage?.let { b64 ->
+        MarkupEditorDialog(
+            base64 = b64,
+            onDone = { pngB64 ->
+                vm.send(sessionId, "", listOf(ContentBlock.Image("image/png", pngB64, "marked.png")))
+                markupImage = null
+                viewerImage = null
+            },
+            onDismiss = { markupImage = null },
+        )
+    }
+    if (schedulesOpen) {
+        AlertDialog(
+            onDismissRequest = { schedulesOpen = false },
+            title = { Text("Host schedules") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    state.schedulesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (state.schedulesLoading) Text("Loading schedules…")
+                    if (!state.schedulesLoading && state.scheduleTasks.isEmpty() && state.schedulesError == null) {
+                        Text("No schedules on this host.")
+                    }
+                    state.scheduleTasks.forEach { task ->
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Text(task.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            val meta = listOfNotNull(
+                                task.status, task.scheduledAt, task.timeZone,
+                                if (task.executionActive) "running" else null,
+                            ).joinToString(" · ")
+                            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall)
+                            task.prompt?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.loadSchedules() }) { Text("Refresh") } },
+            dismissButton = { TextButton(onClick = { schedulesOpen = false }) { Text("Close") } },
+        )
+    }
     if (approvalHistoryOpen) {
         ApprovalHistorySheet(
             rows = state.approvalRows,
