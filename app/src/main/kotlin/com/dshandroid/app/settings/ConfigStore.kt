@@ -39,6 +39,10 @@ class ConfigStore(context: Context) {
             prefs.edit().putString(KEY_INBOX_KEY, it).apply()
         }
 
+    var onboardingSeen: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
+        set(value) { prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, value).apply() }
+
     fun clear() {
         prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).apply()
     }
@@ -48,5 +52,6 @@ class ConfigStore(context: Context) {
         const val KEY_TOKEN = "token"
         const val KEY_CLIENT_ID = "client_id"
         const val KEY_INBOX_KEY = "inbox_key"
+        const val KEY_ONBOARDING_SEEN = "onboarding_seen"
     }
 }

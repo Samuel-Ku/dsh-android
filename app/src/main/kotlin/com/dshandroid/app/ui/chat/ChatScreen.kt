@@ -88,6 +88,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var approvalHistoryOpen by remember { mutableStateOf(false) }
     var inboxOpen by remember { mutableStateOf(false) }
     var opsOpen by remember { mutableStateOf(false) }
+    var skillsOpen by remember { mutableStateOf(false) }
     var turnDiffOpen by remember { mutableStateOf(false) }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
@@ -126,6 +127,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Approval history") }, onClick = { menuOpen = false; vm.loadApprovalHistory(); approvalHistoryOpen = true })
                             DropdownMenuItem(text = { Text("File inbox") }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
                             DropdownMenuItem(text = { Text("Pending operations") }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
+                            DropdownMenuItem(text = { Text("Skills") }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
                         }
                     }
                 },
@@ -187,6 +189,24 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 onPick = { composerText = "/" + it.command + " " },
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
+            val atToken = remember(composerText) {
+                Regex("(?:^|\\s)@([^\\s@]*)$").find(composerText)?.groupValues?.get(1)
+            }
+            LaunchedEffect(atToken) { if (atToken != null) vm.loadAtRefs(sessionId) }
+            if (atToken != null) {
+                val matches = state.atRefEntries.filter {
+                    it.name.contains(atToken, ignoreCase = true) || it.path.contains(atToken, ignoreCase = true)
+                }.take(5)
+                if (matches.isNotEmpty()) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                        matches.forEach { entry ->
+                            TextButton(onClick = {
+                                composerText = composerText.substringBeforeLast("@") + "@" + entry.path + " "
+                            }) { Text("@" + entry.name, maxLines = 1) }
+                        }
+                    }
+                }
+            }
             val sessionOutbox = state.outboxEntries.filter { it.sessionId == sessionId }
             if (sessionOutbox.isNotEmpty()) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
@@ -267,6 +287,30 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { vm.dismissPendingOp(it.id) },
             onRefresh = { vm.refreshPendingOps() },
             onDismissSheet = { opsOpen = false },
+        )
+    }
+    if (skillsOpen) {
+        val detail = state.skillDetail
+        SkillsSheet(
+            rows = state.skillItems.map { SkillRow(it.id, it.name, it.description, it.whenToUse, it.workspace, it.source, it.modelInvocable) },
+            loading = state.skillsLoading,
+            error = state.skillsError,
+            detail = detail?.let {
+                SkillDetailUi(
+                    content = it.content, truncated = it.truncated,
+                    modelInvocable = it.item?.modelInvocable, userInvocable = null,
+                    description = it.item?.description, whenToUse = it.item?.whenToUse,
+                )
+            },
+            detailLoading = state.skillDetailLoading,
+            detailError = state.skillDetailError,
+            onSelect = { row ->
+                val item = state.skillItems.firstOrNull { it.id == row.id }
+                if (item != null) vm.openSkill(item)
+            },
+            onBack = { vm.closeSkill() },
+            onRefresh = { vm.loadSkills() },
+            onDismiss = { skillsOpen = false; vm.closeSkill() },
         )
     }
     if (turnDiffOpen) {

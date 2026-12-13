@@ -438,6 +438,66 @@ class ModelsTest {
     assertEquals(true, parseHealthInfo(obj("""{"upstreamReachable":true}"""), 200).upstreamOk)
   }
 
+  // -- Batch 7b: search hits + skills center ------------------------------------
+
+  @Test fun parseSessionHits_dedupeClipAndSkip() {
+    val longSnippet = "x".repeat(300)
+    val hits = parseSessionHits(
+      obj("""{"items":[{"sessionId":"s1","snippet":"first"},{"sessionId":"s1","snippet":"dupe"},{"snippet":"no id"},{"sessionId":"s2","snippet":"$longSnippet"}],"hasMore":true}""")
+    )
+    assertEquals(2, hits.size)
+    assertEquals(SessionHit("s1", "first"), hits[0])
+    assertEquals("s2", hits[1].sessionId)
+    assertEquals(240, hits[1].snippet.length)
+    // hits alias + bare array both accepted; missing snippet -> "".
+    assertEquals(listOf(SessionHit("s9", "")), parseSessionHits(obj("""{"hits":[{"sessionId":"s9"}]}""")))
+    assertEquals(listOf(SessionHit("s3", "t")), parseSessionHits(json.parseToJsonElement("""[{"sessionId":"s3","text":"t"}]""")))
+    assertEquals(emptyList<SessionHit>(), parseSessionHits(null))
+    assertEquals(emptyList<SessionHit>(), parseSessionHits(obj("""{"items":"broken"}""")))
+  }
+
+  @Test fun parseSkillsCenterList_shapesAndFallbacks() {
+    val list = parseSkillsCenterList(
+      obj(
+        """{"ok":true,"items":[{"id":"sk1","name":"Review","description":"desc","whenToUse":"before PR","workspace":"/w","source":"user","modelInvocable":true,"userInvocable":false},{"name":"ByName"},{"id":"sk3"},42]}"""
+      )
+    )
+    assertEquals(
+      listOf(
+        SkillCenterItem("sk1", "Review", "desc", "before PR", "/w", "user", true),
+        SkillCenterItem("ByName", "ByName", null, null, null, null, null),
+        SkillCenterItem("sk3", "sk3", null, null, null, null, null),
+      ),
+      list,
+    )
+    assertEquals(
+      listOf(SkillCenterItem("a", "a", null, null, null, null, null)),
+      parseSkillsCenterList(obj("""{"skills":[{"id":"a"}]}""")),
+    )
+    assertEquals(emptyList<SkillCenterItem>(), parseSkillsCenterList(null))
+    assertEquals(emptyList<SkillCenterItem>(), parseSkillsCenterList(obj("""{}""")))
+  }
+
+  @Test fun parseSkillDetail_shapes() {
+    val full = parseSkillDetail(
+      obj("""{"item":{"id":"sk1","name":"Review","modelInvocable":false},"content":"# Skill body","truncated":true}""")
+    )
+    assertEquals(SkillCenterItem("sk1", "Review", null, null, null, null, false), full.item)
+    assertEquals("# Skill body", full.content)
+    assertTrue(full.truncated)
+
+    val nonStringContent = parseSkillDetail(obj("""{"item":{"id":"x"},"content":42}"""))
+    assertNull(nonStringContent.content)
+    assertFalse(nonStringContent.truncated)
+
+    val objectContent = parseSkillDetail(obj("""{"content":{"nested":1}}"""))
+    assertNull(objectContent.content)
+    assertNull(objectContent.item)
+
+    assertEquals(SkillDetail(null, null, false), parseSkillDetail(null))
+    assertEquals(SkillDetail(null, "c", false), parseSkillDetail(obj("""{"content":"c"}""")))
+  }
+
   @Test fun parseFsList_defensiveVariants() {
     val result = parseFsListResult(
       obj(

@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -556,6 +557,43 @@ class GatewayClient(
     val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
     val authOk = authProbe()
     return ProbeResult(reachable = true, authOk = authOk, latencyMs = latencyMs, error = null)
+  }
+
+  // -- Batch 7b: session search + skills center ---------------------------------
+
+  override suspend fun searchSessions(query: String): List<SessionHit> {
+    if (query.isBlank()) return emptyList()
+    val value = rpc("session.search", buildJsonObject { put("query", query) })
+    return parseSessionHits(value)
+  }
+
+  override suspend fun skillsCenterList(): List<SkillCenterItem> =
+    parseSkillsCenterList(remoteGet("/remote/api/skills/list"))
+
+  override suspend fun skillsCenterRead(id: String): SkillDetail =
+    parseSkillDetail(remoteGet("/remote/api/skills/read?id=${enc(id)}"))
+
+  /**
+   * GET {base}<path> with standard auth headers; parses the JSON object body.
+   * Non-2xx throws via [httpError] (server error field when present);
+   * HTTP 200 with ok==false throws GatewayException carrying the error/code.
+   */
+  private suspend fun remoteGet(pathWithQuery: String): JsonObject {
+    val (status, body) = httpGet("$base$pathWithQuery", timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("remote GET", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-remote-response", httpStatus = status, message = "Invalid remote response")
+    if (obj.bool("ok") == false) {
+      val err = (obj["error"] as? JsonPrimitive)?.contentOrNull
+        ?: (obj["error"] as? JsonObject)?.str("message")
+        ?: obj.str("code")
+      throw GatewayException(
+        code = err,
+        httpStatus = status,
+        message = err ?: "remote request rejected",
+      )
+    }
+    return obj
   }
 
   // -- responses (approval / question) ---------------------------------------

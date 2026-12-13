@@ -78,6 +78,27 @@ private fun ConnectScreen(state: AppUiState, vm: AppViewModel, onConnect: (Strin
             androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_hint),
             style = MaterialTheme.typography.bodyMedium,
         )
+        if (!state.onboardingSeen) {
+            var page by remember { mutableStateOf(0) }
+            val pages = listOf(
+                "Connect your gateway" to "Run DSH Remote on your PC, then enter its URL and token here — or discover it on Wi-Fi / scan its QR code.",
+                "Approve from your pocket" to "Approvals and questions appear as cards and notifications. Allow once or reject without opening the desktop.",
+                "Send files and voice" to "Attach photos or host files, dictate prompts with the microphone, and keep working through brief disconnects — queued prompts send themselves on reconnect.",
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(pages[page].first, fontWeight = FontWeight.Bold)
+                    Text(pages[page].second, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { vm.markOnboardingSeen() }) { Text("Skip") }
+                        Text(if (page == pages.lastIndex) "${page + 1}/3" else "${page + 1}/3")
+                        TextButton(onClick = {
+                            if (page == pages.lastIndex) vm.markOnboardingSeen() else page++
+                        }) { Text(if (page == pages.lastIndex) "Get started" else "Next") }
+                    }
+                }
+            }
+        }
         OutlinedTextField(value = base, onValueChange = { base = it }, label = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_url_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.connect_token_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         if (state.connectError != null) Text(state.connectError, color = MaterialTheme.colorScheme.error)
@@ -202,6 +223,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         filtered.sortedByDescending { it.sessionId in state.pinnedIds }
     }
     LaunchedEffect(Unit) { vm.refreshWorkspaces() }
+    LaunchedEffect(query) { vm.searchHost(query) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -231,6 +253,26 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 if (state.archivedIds.isNotEmpty()) {
                     TextButton(onClick = { vm.setShowArchived(!state.showArchived) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text(if (state.showArchived) "Hide archived" else "Archived (${state.archivedIds.size})")
+                    }
+                }
+            }
+            if (query.trim().length >= 3) {
+                when {
+                    state.hostSearchLoading -> Text("Searching host…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+                    state.hostSearchUnsupported -> Text("Host full-text search unavailable — showing local matches only.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+                    state.hostSearchError != null -> Text(state.hostSearchError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+                    state.hostHits.isNotEmpty() -> {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Host matches", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            state.hostHits.take(10).forEach { hit ->
+                                val title = state.sessions.firstOrNull { it.sessionId == hit.sessionId }?.title
+                                    ?: "Session …${hit.sessionId.takeLast(8)}"
+                                Column(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(hit.sessionId) }.padding(vertical = 4.dp)) {
+                                    Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    if (hit.snippet.isNotBlank()) Text(hit.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -173,4 +173,18 @@ interface GatewayApi {
    * cancellation): unreachable → reachable=false, authOk=false, latencyMs=-1.
    */
   suspend fun probe(): ProbeResult
+
+  // -- Batch 7b: session search + skills center --------------------------------
+
+  /**
+   * Host full-text session search. Blank query returns empty without an RPC.
+   * Host failures (e.g. search disabled) propagate as [GatewayException].
+   */
+  suspend fun searchSessions(query: String): List<SessionHit>
+
+  /** Skills catalog list from the remote skills API. */
+  suspend fun skillsCenterList(): List<SkillCenterItem>
+
+  /** One skill's detail + body text (possibly truncated by the host). */
+  suspend fun skillsCenterRead(id: String): SkillDetail
 }

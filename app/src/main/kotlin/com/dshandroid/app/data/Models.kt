@@ -657,6 +657,92 @@ fun parseInboxAccept(value: JsonElement?): InboxAccept? {
 }
 
 // ---------------------------------------------------------------------------
+// Batch 7b: session search hits + skills center
+// ---------------------------------------------------------------------------
+
+data class SessionHit(val sessionId: String, val snippet: String)
+
+/**
+ * Parses a session.search value {items|hits:[{sessionId,snippet}]} (bare
+ * arrays also accepted). sessionId is required; snippets clipped to 240
+ * chars (surrogate-safe); duplicates by sessionId dropped after the first.
+ */
+fun parseSessionHits(value: JsonElement?): List<SessionHit> {
+  val arr = (value as? kotlinx.serialization.json.JsonArray)
+    ?: (value as? JsonObject)?.let {
+      it["items"] as? kotlinx.serialization.json.JsonArray ?: it["hits"] as? kotlinx.serialization.json.JsonArray
+    }
+    ?: return emptyList()
+  val seen = LinkedHashSet<String>()
+  return arr.mapNotNull { el ->
+    val o = el as? JsonObject ?: return@mapNotNull null
+    val sessionId = o.str("sessionId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    if (!seen.add(sessionId)) return@mapNotNull null
+    val raw = o.str("snippet") ?: o.str("text") ?: ""
+    val snippet = if (raw.length > 240) {
+      val cut = raw.substring(0, 240)
+      if (cut.lastOrNull()?.isHighSurrogate() == true) cut.dropLast(1) else cut
+    } else raw
+    SessionHit(sessionId = sessionId, snippet = snippet)
+  }
+}
+
+data class SkillCenterItem(
+  val id: String,
+  val name: String,
+  val description: String?,
+  val whenToUse: String?,
+  val workspace: String?,
+  val source: String?,
+  val modelInvocable: Boolean?,
+)
+
+/** Parses one skills-center item object; null without any usable id/name. */
+fun parseSkillCenterItem(obj: JsonObject?): SkillCenterItem? {
+  if (obj == null) return null
+  val id = obj.str("id")?.takeIf { it.isNotBlank() } ?: obj.str("name")?.takeIf { it.isNotBlank() } ?: return null
+  val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: id
+  return SkillCenterItem(
+    id = id,
+    name = name,
+    description = obj.str("description"),
+    whenToUse = obj.str("whenToUse"),
+    workspace = obj.str("workspace"),
+    source = obj.str("source"),
+    modelInvocable = obj.bool("modelInvocable"),
+  )
+}
+
+/**
+ * Parses a skills/list body {items:[...]} (skills array and bare arrays also
+ * accepted). Items without id or name are skipped.
+ */
+fun parseSkillsCenterList(el: JsonElement?): List<SkillCenterItem> {
+  val arr = (el as? kotlinx.serialization.json.JsonArray)
+    ?: (el as? JsonObject)?.let {
+      it["items"] as? kotlinx.serialization.json.JsonArray ?: it["skills"] as? kotlinx.serialization.json.JsonArray
+    }
+    ?: return emptyList()
+  return arr.mapNotNull { parseSkillCenterItem(it as? JsonObject) }
+}
+
+data class SkillDetail(
+  val item: SkillCenterItem?,
+  val content: String?,
+  val truncated: Boolean,
+)
+
+/** Parses a skills/read body {item:{...}, content, truncated}; non-string content → null. */
+fun parseSkillDetail(el: JsonElement?): SkillDetail {
+  val o = el as? JsonObject ?: return SkillDetail(item = null, content = null, truncated = false)
+  return SkillDetail(
+    item = parseSkillCenterItem(o.obj("item")),
+    content = o.str("content"),
+    truncated = o.bool("truncated") ?: false,
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Projections accessors (values-object receivers; absent/malformed -> null/empty)
 // ---------------------------------------------------------------------------
 

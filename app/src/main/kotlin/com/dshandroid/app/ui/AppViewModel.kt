@@ -111,6 +111,19 @@ data class AppUiState(
     val lanPairing: Boolean = false,
     val outboxEntries: List<com.dshandroid.app.data.cache.OutboxEntry> = emptyList(),
     val outboxFlushing: Boolean = false,
+    val onboardingSeen: Boolean = false,
+    val hostHits: List<com.dshandroid.app.data.SessionHit> = emptyList(),
+    val hostSearchLoading: Boolean = false,
+    val hostSearchUnsupported: Boolean = false,
+    val hostSearchError: String? = null,
+    val skillItems: List<com.dshandroid.app.data.SkillCenterItem> = emptyList(),
+    val skillsLoading: Boolean = false,
+    val skillsError: String? = null,
+    val skillDetail: com.dshandroid.app.data.SkillDetail? = null,
+    val skillDetailLoading: Boolean = false,
+    val skillDetailError: String? = null,
+    val atRefEntries: List<com.dshandroid.app.data.FsEntryData> = emptyList(),
+    val atRefsSessionId: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -135,6 +148,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
 
     init {
+        _state.update { it.copy(onboardingSeen = store.onboardingSeen) }
         _state.value.config?.let { startClient(it, connectFlow = true) }
         viewModelScope.launch(Dispatchers.IO) {
             var profiles = profilesStore.load()
@@ -188,6 +202,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _state.update { it.copy(config = cfg, connecting = false) }
                 startClient(cfg, connectFlow = true, profileId = _state.value.activeProfileId)
+            // (legacy anchor retained for diff readability)
             } catch (e: Exception) {
                 _state.update { it.copy(connecting = false, connectError = e.message ?: e.javaClass.simpleName) }
             }
@@ -1131,6 +1146,81 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             outboxStore.remove(id)
             reloadOutbox()
+        }
+    }
+
+    // ---------- onboarding / host search / skills / @refs ----------
+
+    fun markOnboardingSeen() {
+        store.onboardingSeen = true
+        _state.update { it.copy(onboardingSeen = true) }
+    }
+
+    private var hostSearchJob: Job? = null
+
+    fun searchHost(query: String) {
+        val c = client ?: return
+        hostSearchJob?.cancel()
+        val q = query.trim()
+        if (q.length < 3) {
+            _state.update { it.copy(hostHits = emptyList(), hostSearchLoading = false, hostSearchUnsupported = false, hostSearchError = null) }
+            return
+        }
+        _state.update { it.copy(hostSearchLoading = true) }
+        hostSearchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(600)
+            runCatching { c.searchSessions(q) }
+                .onSuccess { hits -> _state.update { it.copy(hostHits = hits, hostSearchLoading = false, hostSearchUnsupported = false, hostSearchError = null) } }
+                .onFailure { e ->
+                    val unsupported = e.message?.contains("search-disabled", ignoreCase = true) == true ||
+                        e.message?.contains("search is disabled", ignoreCase = true) == true
+                    _state.update {
+                        it.copy(
+                            hostHits = emptyList(), hostSearchLoading = false,
+                            hostSearchUnsupported = unsupported,
+                            hostSearchError = if (unsupported) null else e.message,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadSkills() {
+        val c = client ?: return
+        _state.update { it.copy(skillsLoading = true, skillsError = null) }
+        viewModelScope.launch {
+            runCatching { c.skillsCenterList() }
+                .onSuccess { _state.update { s -> s.copy(skillItems = it, skillsLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(skillsLoading = false, skillsError = e.message ?: "Skills unavailable") } }
+        }
+    }
+
+    fun openSkill(item: com.dshandroid.app.data.SkillCenterItem) {
+        val c = client ?: return
+        _state.update { it.copy(skillDetailLoading = true, skillDetailError = null, skillDetail = null) }
+        viewModelScope.launch {
+            runCatching { c.skillsCenterRead(item.id) }
+                .onSuccess { _state.update { s -> s.copy(skillDetail = it, skillDetailLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(skillDetailLoading = false, skillDetailError = e.message ?: "Skill unreadable") } }
+        }
+    }
+
+    fun closeSkill() = _state.update { it.copy(skillDetail = null, skillDetailError = null, skillDetailLoading = false) }
+
+    fun loadAtRefs(sessionId: String) {
+        if (_state.value.atRefsSessionId == sessionId) return
+        val c = client ?: return
+        val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
+        viewModelScope.launch {
+            runCatching { c.fsList(cwd) }
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            atRefEntries = res.entries.filter { e -> !e.isDir }.take(60),
+                            atRefsSessionId = sessionId,
+                        )
+                    }
+                }
         }
     }
 
