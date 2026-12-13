@@ -23,9 +23,9 @@ batch plan at the end. Line counts are reference-repo lines.
 > theme seeds), skills sheet (401 in test harness only — gateway/plugin token mismatch
 > of the throwaway instance, not an app bug). Known remaining gaps: admin write actions
 > (read-only diagnostics instead), full i18n coverage (EN + UK connect-screen base),
-> host schedule edits (read-only list shipped), announcement forms, GenUI full subset
+> announcement forms, GenUI full subset
 > (charts beyond bars, tabs/accordion/compare render as safe fallbacks), always-allow
-> from notification (host has no such outcome). 142 unit tests green.
+> from notification (host has no such outcome). 148 unit tests green.
 
 ## 1. Every `public/*.js` module (62 files)
 
