@@ -28,13 +28,15 @@ turn-diff viewer, skills center, announcements with poll forms,
 host schedules (full CRUD + delivery history), offline cache + outbox,
 operations receipts, peak reminders, E2EE relay profiles (persistent
 pinned-TLS transport), diagnostics with shareable report, voice input,
-screenshot markup, EN + UK main-surface strings. 170 unit tests.
+screenshot markup, EN + UK main-surface strings. 174 unit tests.
 
-E2EE relay transport is unit-tested with real certificates and the LAN
-pairing protocol was verified live against gateway code, but a full
-broker deployment (public host, domain, HTTPS enrollment with a trusted
-CA, invite issuance) was not exercised end-to-end — that part is
-operations setup, not app code. Deliberate boundaries: gateway
+E2EE was verified end-to-end against a locally deployed broker with a
+test CA: registry invite issuance, gateway enrollment over HTTPS, tunnel
+online, per-device pairing record creation, outer Upgrade 101, inner
+TLS 1.3 with pinned certificate fingerprint, X-DSH-Relay-Device
+authorization, and an inner HTTP 200 from the gateway. Exercising it
+from the phone needs a broker front with a publicly trusted certificate
+(the production nginx deployment), which is operations setup. Deliberate boundaries: gateway
 **admin write actions stay desktop-side**
 (phone is read/probe + chat operations only, by security design);
 announcement version gating matches the host rules; GenUI `echart` raw
