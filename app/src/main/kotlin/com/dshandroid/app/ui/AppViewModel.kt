@@ -251,31 +251,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean, profileId: String? = null) {
         val relayCfg = profileId?.let { relayStore.load(it) }
-        val c = if (relayCfg != null) {
+        if (relayCfg != null) {
             val validationError = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
             if (validationError != null) {
                 _state.update { it.copy(sessionsError = "E2EE config invalid: $validationError") }
                 return
             }
-            val certDer = if (relayCfg.encrypted) {
-                runCatching { android.util.Base64.decode(relayCfg.certBase64, android.util.Base64.DEFAULT) }.getOrNull()
-            } else null
-            val factory = com.dshandroid.app.data.lan.E2eeSocketFactory(
-                relayUrl = relayCfg.relayUrl,
-                routeToken = relayCfg.routeToken,
-                certDer = certDer,
-                pin = relayCfg.fingerprint.takeIf { relayCfg.encrypted },
-                encrypted = relayCfg.encrypted,
-            )
-            GatewayClient(
-                baseUrl = "http://${com.dshandroid.app.data.lan.E2eeValidator.NAME}",
-                token = cfg.token,
-                clientId = cfg.clientId,
-                httpClientOverride = com.dshandroid.app.data.lan.e2eeOkHttpClient(factory, relayCfg.deviceSecret, relayCfg.deviceId),
-            )
-        } else {
-            GatewayClient(baseUrl = cfg.baseUrl, token = cfg.token, clientId = cfg.clientId)
         }
+        val c = RelayClientFactory.build(cfg, relayCfg)
         client = c
         opsExecutor = c.operationsExecutor(opsJournal)
         refreshPendingOps()
