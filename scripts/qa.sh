@@ -101,6 +101,10 @@ cmd_stack_down() {
     kill "$(cat "$f")" 2>/dev/null || true
     rm -f "$f"
   done
+  # Subshell pidfiles can miss the real node PIDs; kill by listening port.
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k 8799/tcp 18443/tcp 18444/tcp 18445/tcp >/dev/null 2>&1 || true
+  fi
   adb_dev reverse --remove tcp:18445 >/dev/null 2>&1 || true
   adb_dev reverse --remove tcp:8799 >/dev/null 2>&1 || true
   echo "stack down"
