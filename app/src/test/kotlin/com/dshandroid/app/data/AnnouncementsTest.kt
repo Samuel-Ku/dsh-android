@@ -112,7 +112,7 @@ class AnnouncementsTest {
       el(
         """{"id":"ann1","title":"Hello","content":"Body text","publishedAt":"2026-01-01T00:00:00Z","actionUrl":"/docs/x","actionText":"Read","force":true}"""
       ),
-      base, now,
+      base, now, "1.0.0",
     )!!
     assertEquals("ann1", a.id)
     assertEquals("https://gw.example.com/docs/x", a.actionUrl)
@@ -125,17 +125,17 @@ class AnnouncementsTest {
 
     // Absolute https action URL passes through; javascript: is dropped.
     val abs = parseAnnouncement(
-      el("""{"id":"a2","title":"T","content":"C","actionUrl":"https://example.com/x?y=1"}"""), base, now,
+      el("""{"id":"a2","title":"T","content":"C","actionUrl":"https://example.com/x?y=1"}"""), base, now, "1.0.0",
     )!!
     assertEquals("https://example.com/x?y=1", abs.actionUrl)
     val js = parseAnnouncement(
-      el("""{"id":"a3","title":"T","content":"C","actionUrl":"javascript:alert(1)"}"""), base, now,
+      el("""{"id":"a3","title":"T","content":"C","actionUrl":"javascript:alert(1)"}"""), base, now, "1.0.0",
     )!!
     assertNull(js.actionUrl)
   }
 
   @Test fun announcementDateGatesAndRequiredFields() {
-    fun ann(s: String) = parseAnnouncement(el(s), base, now)
+    fun ann(s: String) = parseAnnouncement(el(s), base, now, "1.0.0")
     // Future publish.
     assertNull(ann("""{"id":"a","title":"T","content":"C","publishedAt":"2999-01-01T00:00:00Z"}"""))
     // Expired.
@@ -156,7 +156,7 @@ class AnnouncementsTest {
       el(
         """{"id":"a","title":"T","content":"C","summary":"  Sum  ","sections":[{"title":"S1","content":"Body1","expanded":true},{"title":"S2","content":"Body2"}]}"""
       ),
-      base, now,
+      base, now, "1.0.0",
     )!!
     assertEquals("Sum", ok.summary)
     assertEquals(2, ok.sections.size)
@@ -167,19 +167,19 @@ class AnnouncementsTest {
     val longSummary = "s".repeat(2001)
     val bad1 = parseAnnouncement(
       el("""{"id":"a","title":"T","content":"C","summary":"$longSummary","sections":[{"title":"S","content":"B"}]}"""),
-      base, now,
+      base, now, "1.0.0",
     )!!
     assertNull(bad1.summary)
     assertTrue(bad1.sections.isEmpty())
 
     val nine = (1..9).joinToString(",") { """{"title":"S$it","content":"B"}""" }
-    val bad2 = parseAnnouncement(el("""{"id":"a","title":"T","content":"C","summary":"S","sections":[$nine]}"""), base, now)!!
+    val bad2 = parseAnnouncement(el("""{"id":"a","title":"T","content":"C","summary":"S","sections":[$nine]}"""), base, now, "1.0.0")!!
     assertNull(bad2.summary)
 
     val bigSection = "b".repeat(10_001)
     val bad3 = parseAnnouncement(
       el("""{"id":"a","title":"T","content":"C","summary":"S","sections":[{"title":"T","content":"$bigSection"}]}"""),
-      base, now,
+      base, now, "1.0.0",
     )!!
     assertNull(bad3.summary)
     assertTrue(bad3.sections.isEmpty())
@@ -190,12 +190,12 @@ class AnnouncementsTest {
       el(
         """{"items":[{"id":"old","title":"T","content":"C","publishedAt":"2026-01-01T00:00:00Z"},{"id":"new","title":"T","content":"C","publishedAt":"2026-06-01T00:00:00Z"},{"id":"future","title":"T","content":"C","publishedAt":"2999-01-01T00:00:00Z"}]}"""
       ),
-      base, now,
+      base, now, "1.0.0",
     )
     assertEquals(listOf("new", "old"), list.map { it.id })
-    assertEquals(emptyList<Announcement>(), parseAnnouncements(el("\"junk\""), base, now))
-    assertEquals(emptyList<Announcement>(), parseAnnouncements(null, base, now))
-    val single = parseAnnouncements(el("""{"id":"one","title":"T","content":"C"}"""), base, now)
+    assertEquals(emptyList<Announcement>(), parseAnnouncements(el("\"junk\""), base, now, "1.0.0"))
+    assertEquals(emptyList<Announcement>(), parseAnnouncements(null, base, now, "1.0.0"))
+    val single = parseAnnouncements(el("""{"id":"one","title":"T","content":"C"}"""), base, now, "1.0.0")
     assertEquals(listOf("one"), single.map { it.id })
   }
 
@@ -303,6 +303,68 @@ class AnnouncementsTest {
 
     val huge = buildJsonObjectText("x".repeat(3000))
     assertNull(announcementPollMessage("ann1", "p1", huge))
+  }
+
+  // -- Batch 7g: version comparison + gate -----------------------------------------
+
+  @Test fun cmpVersionCoreAndPadding() {
+    assertEquals(0, cmpVersion("1.2.3", "1.2.3"))
+    assertTrue(cmpVersion("1.2.3", "1.2.4") < 0)
+    assertTrue(cmpVersion("1.2.4", "1.2.3") > 0)
+    assertTrue(cmpVersion("2.0.0", "1.9.9") > 0)
+    // Numeric segments, not lexicographic.
+    assertTrue(cmpVersion("1.10.0", "1.9.0") > 0)
+    // Unparseable versions compare as 0.0.0.
+    assertEquals(0, cmpVersion("1.2", "0.0.0"))
+    assertEquals(0, cmpVersion("", "0.0.0"))
+    assertEquals(0, cmpVersion("garbage", "0.0.0"))
+    assertTrue(cmpVersion("1.2.3", "1.2") > 0)
+    assertTrue(cmpVersion(" 1.2.3 ", "1.2.3") == 0)
+  }
+
+  @Test fun cmpVersionPrereleaseRules() {
+    // Release > any prerelease of the same core.
+    assertTrue(cmpVersion("1.2.3", "1.2.3-rc.1") > 0)
+    assertTrue(cmpVersion("1.2.3-rc.1", "1.2.3") < 0)
+    // Numeric prerelease segments compare numerically.
+    assertTrue(cmpVersion("1.0.0-rc.1", "1.0.0-rc.2") < 0)
+    assertTrue(cmpVersion("1.0.0-rc.10", "1.0.0-rc.2") > 0)
+    // Alpha segments compare lexicographically.
+    assertTrue(cmpVersion("1.0.0-alpha", "1.0.0-beta") < 0)
+    // Numeric segment < alpha segment at same position.
+    assertTrue(cmpVersion("1.0.0-1", "1.0.0-rc") < 0)
+    assertTrue(cmpVersion("1.0.0-rc", "1.0.0-1") > 0)
+    // Missing segment counts as "" (non-numeric): "rc.1" vs "rc.1.1" -> rc.1 greater.
+    assertTrue(cmpVersion("1.0.0-rc.1", "1.0.0-rc.1.1") > 0)
+    assertEquals(0, cmpVersion("1.0.0-rc.1", "1.0.0-rc.1"))
+  }
+
+  @Test fun announcementVersionGate() {
+    fun gated(json: String, version: String) = parseAnnouncement(el(json), base, now, version)
+    val minAnn = """{"id":"a","title":"T","content":"C","minVersion":"2.0.0"}"""
+    assertNull(gated(minAnn, "1.0.0"))
+    assertEquals("a", gated(minAnn, "2.0.0")!!.id)
+    assertEquals("a", gated(minAnn, "2.5.1")!!.id)
+    // minAppVersion alias.
+    assertNull(gated("""{"id":"a","title":"T","content":"C","minAppVersion":"3.0.0"}""", "2.0.0"))
+    // maxVersion / maxAppVersion.
+    assertNull(gated("""{"id":"a","title":"T","content":"C","maxVersion":"1.5.0"}""", "2.0.0"))
+    assertEquals("a", gated("""{"id":"a","title":"T","content":"C","maxVersion":"1.5.0"}""", "1.5.0")!!.id)
+    assertNull(gated("""{"id":"a","title":"T","content":"C","maxAppVersion":"0.9.0"}""", "1.0.0"))
+    // Blank local version invalidates everything (incl. ungated announcements).
+    assertNull(gated("""{"id":"a","title":"T","content":"C"}""", ""))
+    assertNull(gated("""{"id":"a","title":"T","content":"C"}""", "   "))
+    // Default param (omitted) is blank -> invalid.
+    assertNull(parseAnnouncement(el("""{"id":"a","title":"T","content":"C"}"""), base, now))
+    // Unparseable gate bounds compare as 0.0.0.
+    assertEquals("a", gated("""{"id":"a","title":"T","content":"C","minVersion":"soon"}""", "1.0.0")!!.id)
+  }
+
+  @Test fun parseAnnouncementsThreadsVersion() {
+    val payload = """{"items":[{"id":"v1","title":"T","content":"C","minVersion":"2.0.0"},{"id":"v2","title":"T","content":"C"}]}"""
+    assertEquals(listOf("v2"), parseAnnouncements(el(payload), base, now, "1.0.0").map { it.id })
+    assertEquals(listOf("v1", "v2"), parseAnnouncements(el(payload), base, now, "2.0.0").map { it.id }.sorted())
+    assertTrue(parseAnnouncements(el(payload), base, now).isEmpty())
   }
 
   private fun buildJsonObjectText(text: String): JsonObject =

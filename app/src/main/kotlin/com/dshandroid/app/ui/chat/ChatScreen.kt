@@ -110,7 +110,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             TopAppBar(
                 title = {
                     Column {
-                        Text(state.currentTitle.ifBlank { "Chat" }, maxLines = 1)
+                        Text(state.currentTitle.ifBlank { androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_fallback_title) }, maxLines = 1)
                         val usage = remember(state.projections) { state.projections.tokenUsageText() }
                         if (!usage.isNullOrBlank()) {
                             Text(usage, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -122,17 +122,17 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                     Box {
                         IconButton(onClick = { menuOpen = true }) { Text("⋮") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; renameOpen = true })
-                            DropdownMenuItem(text = { Text("Models") }, onClick = { menuOpen = false; vm.loadModels(sessionId); modelsOpen = true })
-                            DropdownMenuItem(text = { Text("Cancel turn") }, onClick = { menuOpen = false; vm.cancelTurn(sessionId) })
-                            DropdownMenuItem(text = { Text("Fork session") }, onClick = { menuOpen = false; vm.forkSession(sessionId) })
-                            DropdownMenuItem(text = { Text("Subagents") }, onClick = { menuOpen = false; vm.loadSubagents(sessionId); subagentsOpen = true })
-                            DropdownMenuItem(text = { Text("Archive session") }, onClick = { menuOpen = false; vm.archiveSession(sessionId) })
-                            DropdownMenuItem(text = { Text("Approval history") }, onClick = { menuOpen = false; vm.loadApprovalHistory(); approvalHistoryOpen = true })
-                            DropdownMenuItem(text = { Text("File inbox") }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
-                            DropdownMenuItem(text = { Text("Pending operations") }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
-                            DropdownMenuItem(text = { Text("Skills") }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
-                            DropdownMenuItem(text = { Text("Schedules") }, onClick = { menuOpen = false; vm.loadSchedules(); schedulesOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_rename)) }, onClick = { menuOpen = false; renameOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_models)) }, onClick = { menuOpen = false; vm.loadModels(sessionId); modelsOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_cancel_turn)) }, onClick = { menuOpen = false; vm.cancelTurn(sessionId) })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_fork)) }, onClick = { menuOpen = false; vm.forkSession(sessionId) })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_subagents)) }, onClick = { menuOpen = false; vm.loadSubagents(sessionId); subagentsOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_archive)) }, onClick = { menuOpen = false; vm.archiveSession(sessionId) })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_approval_history)) }, onClick = { menuOpen = false; vm.loadApprovalHistory(); approvalHistoryOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_file_inbox)) }, onClick = { menuOpen = false; vm.loadInbox(); inboxOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_pending_ops)) }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_skills)) }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_schedules)) }, onClick = { menuOpen = false; vm.loadSchedules(); schedulesOpen = true })
                         }
                     }
                 },
@@ -872,7 +872,7 @@ private fun Composer(
             }) { Text("🎤") }
             OutlinedTextField(
                 value = text, onValueChange = onTextChange,
-                placeholder = { Text("Message DSH…  (/ for commands)") },
+                placeholder = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.composer_hint)) },
                 modifier = Modifier.weight(1f), maxLines = 6,
             )
             Button(

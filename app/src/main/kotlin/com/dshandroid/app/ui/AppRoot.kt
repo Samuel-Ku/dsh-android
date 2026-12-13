@@ -234,7 +234,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             TopAppBar(
                 title = { Text("DSH Android") },
                 actions = {
-                    TextButton(onClick = { createOpen = true }) { Text("＋ New") }
+                    TextButton(onClick = { createOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_new)) }
                     TextButton(onClick = { vm.refreshSessions() }) { Text("↻") }
                     TextButton(onClick = { disconnectConfirm = true }) { Text("⚙") }
                 },
@@ -251,13 +251,13 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             if (state.sessions.isNotEmpty()) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it },
-                    placeholder = { Text("Search sessions…") },
+                    placeholder = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_search_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 )
                 if (state.archivedIds.isNotEmpty()) {
                     TextButton(onClick = { vm.setShowArchived(!state.showArchived) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        Text(if (state.showArchived) "Hide archived" else "Archived (${state.archivedIds.size})")
+                        Text(if (state.showArchived) androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_hide_archived) else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_archived_count, state.archivedIds.size))
                     }
                 }
             }
@@ -285,8 +285,8 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else if (state.sessions.isEmpty()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("No sessions yet.")
-                    Button(onClick = { createOpen = true }, modifier = Modifier.padding(top = 8.dp)) { Text("Create session") }
+                    Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_empty))
+                    Button(onClick = { createOpen = true }, modifier = Modifier.padding(top = 8.dp)) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_create)) }
                 }
             } else {
                 LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -324,16 +324,16 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     if (disconnectConfirm) {
         AlertDialog(
             onDismissRequest = { disconnectConfirm = false },
-            title = { Text("Settings & gateway") },
+            title = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.settings_title)) },
             text = {
                 Column {
                     val p = state.notifyPrefs
-                    PrefRow("Notify on approvals", p.approvals) { vm.setNotifyPrefs(p.copy(approvals = it)) }
-                    PrefRow("Notify on questions", p.questions) { vm.setNotifyPrefs(p.copy(questions = it)) }
-                    PrefRow("Notify when a turn finishes", p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
-                    PrefRow("Silence alerts while app is open", p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
-                    PrefRow("Peak-pricing reminders", p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
-                    Text("Theme seed (applies on restart)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_approvals), p.approvals) { vm.setNotifyPrefs(p.copy(approvals = it)) }
+                    PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_questions), p.questions) { vm.setNotifyPrefs(p.copy(questions = it)) }
+                    PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_task_done), p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
+                    PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_silence_fg), p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
+                    PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_peaks), p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.theme_seed_label), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                         com.dshandroid.app.ui.theme.ThemeSeedOptions.forEachIndexed { idx, (name, argb) ->
                             val selected = state.themeSeed == idx
@@ -350,22 +350,22 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                             }
                         }
                     }
-                    TextButton(onClick = { vm.refreshDiagnostics(); diagOpen = true }) { Text("Diagnostics…") }
-                    TextButton(onClick = { profilesOpen = true }) { Text("Gateways…") }
-                    TextButton(onClick = { addProfileOpen = true }) { Text("Add gateway…") }
+                    TextButton(onClick = { vm.refreshDiagnostics(); diagOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.diagnostics_btn)) }
+                    TextButton(onClick = { profilesOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.gateways_btn)) }
+                    TextButton(onClick = { addProfileOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.add_gateway_btn)) }
                     val unseen = state.announcements.count { it.id !in state.annSeenIds }
                     TextButton(onClick = { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true }) {
                         Text(if (unseen > 0) "Announcements ($unseen new)" else "Announcements")
                     }
                     Text(
-                        "Disconnect and forget the saved token on this device?",
+                        androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = { disconnectConfirm = false; vm.disconnect() }) { Text("Disconnect") } },
-            dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { disconnectConfirm = false; vm.disconnect() }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.common_disconnect)) } },
+            dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.common_cancel)) } },
         )
     }
     if (diagOpen) {

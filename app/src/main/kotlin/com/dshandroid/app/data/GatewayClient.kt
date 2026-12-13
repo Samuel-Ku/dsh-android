@@ -661,12 +661,17 @@ class GatewayClient(
 
   // -- Batch 7e: announcements ------------------------------------------------------
 
-  override suspend fun fetchAnnouncements(): List<Announcement> {
+  override suspend fun fetchAnnouncements(localVersion: String): List<Announcement> {
+    val parsed = fetchAnnouncementsParsed() ?: return emptyList()
+    return parseAnnouncements(parsed, base, System.currentTimeMillis(), localVersion)
+  }
+
+  /** Raw announcements body parse (null on oversize/malformed); HTTP errors throw. */
+  private suspend fun fetchAnnouncementsParsed(): JsonElement? {
     val (status, body) = httpGet("$base/announcements.json", timeoutMs = 30_000)
     if (status !in 200..299) throw httpError("announcements", status, body)
-    if (body.length > 512 * 1024) return emptyList()
-    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
-    return parseAnnouncements(parsed, base, System.currentTimeMillis())
+    if (body.length > 512 * 1024) return null
+    return runCatching { json.parseToJsonElement(body) }.getOrNull()
   }
 
   override suspend fun submitAnnouncementVote(
@@ -680,7 +685,11 @@ class GatewayClient(
     // just rendered it); light encode from the raw answers otherwise so a
     // vote never fails merely because the listing could not be re-fetched.
     val poll = try {
-      fetchAnnouncements().firstOrNull { it.id == announcementId }
+      // Ungated lookup: vote validation needs the poll schema, not the
+      // display version gate (the UI already gated what it showed).
+      fetchAnnouncementsParsed()
+        ?.let { parseAnnouncementsUngated(it, base, System.currentTimeMillis()) }
+        ?.firstOrNull { it.id == announcementId }
         ?.poll?.takeIf { it.id == pollId }
     } catch (e: CancellationException) {
       throw e

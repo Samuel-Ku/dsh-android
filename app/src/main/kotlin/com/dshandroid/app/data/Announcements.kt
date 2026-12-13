@@ -51,6 +51,77 @@ data class AnnAnswer(
   val text: String = "",
 )
 
+// -- version comparison (semver-core + prerelease segments) ----------------------
+
+private data class ParsedVersion(val core: List<Int>, val pre: String?)
+
+private val VERSION_REGEX = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$""")
+private val NUMERIC_SEGMENT = Regex("""^\d+$""")
+
+private fun parseVersionCore(v: String): ParsedVersion {
+  val m = VERSION_REGEX.matchEntire(v.trim()) ?: return ParsedVersion(listOf(0, 0, 0), null)
+  return ParsedVersion(
+    core = listOf(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()),
+    pre = m.groupValues[4].takeIf { it.isNotEmpty() },
+  )
+}
+
+/**
+ * Compares two version strings (own implementation of the wire rules):
+ * 3 numeric core segments (unparseable → 0.0.0), then prerelease:
+ * no-prerelease > prerelease; both prerelease compare segment-wise —
+ * equal segments skip, both-numeric compare numerically, numeric <
+ * non-numeric, else lexicographically; missing segment counts as "".
+ * Returns a negative/zero/positive diff (sign is the contract).
+ */
+fun cmpVersion(a: String, b: String): Int {
+  val pa = parseVersionCore(a)
+  val pb = parseVersionCore(b)
+  for (i in 0..2) {
+    val d = pa.core[i] - pb.core[i]
+    if (d != 0) return d
+  }
+  if (pa.pre == null && pb.pre == null) return 0
+  if (pa.pre == null) return 1
+  if (pb.pre == null) return -1
+  val sa = pa.pre.split('.')
+  val sb = pb.pre.split('.')
+  for (i in 0 until maxOf(sa.size, sb.size)) {
+    val x = sa.getOrElse(i) { "" }
+    val y = sb.getOrElse(i) { "" }
+    if (x == y) continue
+    val nx = NUMERIC_SEGMENT.matches(x)
+    val ny = NUMERIC_SEGMENT.matches(y)
+    if (nx && ny) {
+      val d = x.toInt() - y.toInt()
+      if (d != 0) return d
+    } else if (nx != ny) {
+      return if (nx) -1 else 1
+    } else {
+      val d = x.compareTo(y)
+      if (d != 0) return d
+    }
+  }
+  return 0
+}
+
+/** Announcement version gate: blank local version always fails; else min/max window. */
+private fun announcementVersionMatch(item: JsonObject, localVersion: String): Boolean {
+  if (localVersion.isBlank()) return false
+  fun gateField(vararg keys: String): String {
+    for (k in keys) {
+      val v = item[k]?.primText()?.trim()
+      if (!v.isNullOrEmpty()) return v
+    }
+    return ""
+  }
+  val min = gateField("minVersion", "minAppVersion")
+  val max = gateField("maxVersion", "maxAppVersion")
+  if (min.isNotEmpty() && cmpVersion(localVersion, min) < 0) return false
+  if (max.isNotEmpty() && cmpVersion(localVersion, max) > 0) return false
+  return true
+}
+
 // -- small helpers (mirroring the wire schema's string() bounds) ----------------
 
 /** Trimmed string when it is a string of trimmed length ≤ max, else "" (reject semantics). */
@@ -206,8 +277,18 @@ private fun parsePresentation(item: JsonObject): Pair<String?, List<AnnSection>>
  * drops only those fields, the announcement itself stays valid.
  * actionUrl resolves relative to [baseUrl] and must end up http/https.
  */
-fun parseAnnouncement(el: JsonElement?, baseUrl: String, now: Long): Announcement? {
+fun parseAnnouncement(el: JsonElement?, baseUrl: String, now: Long, localVersion: String = ""): Announcement? {
   val item = el as? JsonObject ?: return null
+  if (!announcementVersionMatch(item, localVersion)) return null
+  return parseAnnouncementUngated(item, baseUrl, now)
+}
+
+/**
+ * Internal ungated parse (version gate skipped) for vote-submission poll
+ * lookup inside the client, where the poll schema — not display gating —
+ * is what matters. Public callers must use [parseAnnouncement].
+ */
+internal fun parseAnnouncementUngated(item: JsonObject, baseUrl: String, now: Long): Announcement? {
   val id = item["id"].trimTake(120)
   val title = item["title"].trimTake(160)
   val content = (item["content"] ?: item["body"]).trimTake(20_000)
@@ -251,13 +332,24 @@ fun parseAnnouncement(el: JsonElement?, baseUrl: String, now: Long): Announcemen
 }
 
 /** Parses an announcements payload (array | {items} | single object), newest first. */
-fun parseAnnouncements(el: JsonElement?, baseUrl: String, now: Long): List<Announcement> {
+fun parseAnnouncements(el: JsonElement?, baseUrl: String, now: Long, localVersion: String = ""): List<Announcement> {
   val items: List<JsonElement> = when (el) {
     is JsonArray -> el.toList()
     is JsonObject -> (el["items"] as? JsonArray)?.toList() ?: listOf(el)
     else -> return emptyList()
   }
-  return items.mapNotNull { parseAnnouncement(it, baseUrl, now) }
+  return items.mapNotNull { parseAnnouncement(it, baseUrl, now, localVersion) }
+    .sortedByDescending { it.publishedAt }
+}
+
+/** Ungated bulk parse for internal vote-submission poll lookup (see [parseAnnouncementUngated]). */
+internal fun parseAnnouncementsUngated(el: JsonElement?, baseUrl: String, now: Long): List<Announcement> {
+  val items: List<JsonElement> = when (el) {
+    is JsonArray -> el.toList()
+    is JsonObject -> (el["items"] as? JsonArray)?.toList() ?: listOf(el)
+    else -> return emptyList()
+  }
+  return items.mapNotNull { (it as? JsonObject)?.let { item -> parseAnnouncementUngated(item, baseUrl, now) } }
     .sortedByDescending { it.publishedAt }
 }
 

@@ -1403,11 +1403,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- announcements ----------
 
+    private fun appVersionName(): String =
+        runCatching {
+            getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName
+        }.getOrNull() ?: "0.0.0"
+
     fun loadAnnouncements() {
         val c = client ?: return
         _state.update { it.copy(announcementsLoading = true, announcementsError = null) }
         viewModelScope.launch {
-            runCatching { c.fetchAnnouncements() }
+            runCatching { c.fetchAnnouncements(appVersionName()) }
                 .onSuccess { list ->
                     _state.update { it.copy(announcements = list, announcementsLoading = false) }
                 }

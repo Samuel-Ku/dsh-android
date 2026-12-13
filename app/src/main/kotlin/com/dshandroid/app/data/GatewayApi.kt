@@ -219,7 +219,7 @@ interface GatewayApi {
    * GET /announcements.json. HTTP errors throw [GatewayException];
    * oversized (>512KiB) or malformed bodies yield an empty list.
    */
-  suspend fun fetchAnnouncements(): List<Announcement>
+  suspend fun fetchAnnouncements(localVersion: String): List<Announcement>
 
   /**
    * Submits a poll vote to /feedback. Validates against the fetched poll when
