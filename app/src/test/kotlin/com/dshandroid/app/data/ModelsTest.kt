@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class ModelsTest {
@@ -547,6 +548,159 @@ class ModelsTest {
       listOf(HostDayStat("", 5L, null)),
       parseHostDayStats(json.parseToJsonElement("""[{"input":5}]""")),
     )
+  }
+
+  // -- Batch 7d: schedule timing + patches --------------------------------------
+
+  private fun prim(o: JsonObject, k: String): kotlinx.serialization.json.JsonPrimitive? =
+    o[k] as? kotlinx.serialization.json.JsonPrimitive
+
+  private fun assertIae(msgPart: String, block: () -> Unit) {
+    try {
+      block()
+      fail("expected IllegalArgumentException containing '$msgPart'")
+    } catch (e: IllegalArgumentException) {
+      assertTrue("message '${e.message}' should contain '$msgPart'", (e.message ?: "").contains(msgPart))
+    }
+  }
+
+  @Test fun timingAfterEvery() {
+    val after = ScheduleTiming.build("after", "60", "", "")
+    assertEquals("after", prim(after, "kind")?.content)
+    assertEquals("60", prim(after, "after_seconds")?.content)
+    assertEquals(false, prim(after, "after_seconds")?.isString)
+    assertEquals("120", prim(ScheduleTiming.build("every", " 120 ", "", ""), "every_seconds")?.content)
+
+    assertIae("Enter a trigger time or repeat rule.") { ScheduleTiming.build("after", " ", "", "") }
+    assertIae("Enter valid seconds") { ScheduleTiming.build("after", "0", "", "") }
+    assertIae("Enter valid seconds") { ScheduleTiming.build("every", "59", "", "") }
+    assertIae("Enter valid seconds") { ScheduleTiming.build("every", "12x", "", "") }
+    assertIae("Enter valid seconds") { ScheduleTiming.build("after", "-5", "", "") }
+  }
+
+  @Test fun timingRruleAndAt() {
+    val rr = ScheduleTiming.build("rrule", "FREQ=DAILY\r\nCOUNT=3", "", "")
+    assertEquals("FREQ=DAILY\nCOUNT=3", prim(rr, "rrule")?.content)
+
+    val offset = ScheduleTiming.build("at", "2026-01-01T10:00:00Z", "", "")
+    assertEquals("2026-01-01T10:00:00Z", prim(offset, "at")?.content)
+    val offset2 = ScheduleTiming.build("at", "2026-01-01T10:00:00+02:00", "", "")
+    assertEquals("2026-01-01T10:00:00+02:00", prim(offset2, "at")?.content)
+
+    val local = ScheduleTiming.build("at", "2026-01-01 10:30", "Europe/Warsaw", "")
+    val atObj = local["at"] as JsonObject
+    assertEquals("2026-01-01", prim(atObj, "date")?.content)
+    assertEquals("10:30:00", prim(atObj, "time")?.content)
+    assertEquals("Europe/Warsaw", prim(atObj, "time_zone")?.content)
+
+    val withSeconds = ScheduleTiming.build("at", "2026-01-01T10:30:45.500", "UTC", "")
+    assertEquals("10:30:45.500", prim(withSeconds["at"] as JsonObject, "time")?.content)
+
+    assertIae("Use YYYY-MM-DD") { ScheduleTiming.build("at", "tomorrow", "UTC", "") }
+    assertIae("IANA time zone") { ScheduleTiming.build("at", "2026-01-01 10:30", "", "") }
+  }
+
+  @Test fun timingCronDailyWeekly() {
+    val cron = ScheduleTiming.build("cron", "0 2 * * *", "UTC", "")
+    assertEquals("0 2 * * *", prim(cron["cron"] as JsonObject, "expression")?.content)
+
+    val daily = ScheduleTiming.build("daily", "08:15", "Asia/Tokyo", "")
+    assertEquals("08:15:00", prim(daily["daily"] as JsonObject, "time")?.content)
+
+    val weekly = ScheduleTiming.build("weekly", "09:00", "UTC", "5,1,3")
+    val w = weekly["weekly"] as JsonObject
+    assertEquals("09:00:00", prim(w, "time")?.content)
+    val days = (w["weekdays"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+    assertEquals(listOf("1", "3", "5"), days)
+
+    // Fullwidth comma separator is accepted too.
+    val fw = ScheduleTiming.build("weekly", "09:00:00", "UTC", "2，4")
+    assertEquals(2, ((fw["weekly"] as JsonObject)["weekdays"] as kotlinx.serialization.json.JsonArray).size)
+
+    assertIae("Unrecognized IANA time zone") { ScheduleTiming.build("cron", "0 2 * * *", "Mars/Olympus", "") }
+    assertIae("Enter an IANA time zone") { ScheduleTiming.build("daily", "08:15", "", "") }
+    assertIae("distinct weekday") { ScheduleTiming.build("weekly", "09:00", "UTC", "1,1") }
+    assertIae("distinct weekday") { ScheduleTiming.build("weekly", "09:00", "UTC", "8") }
+    assertIae("distinct weekday") { ScheduleTiming.build("weekly", "09:00", "UTC", "Mon") }
+    assertIae("distinct weekday") { ScheduleTiming.build("weekly", "09:00", "UTC", "") }
+    assertIae("Unsupported rule kind") { ScheduleTiming.build("monthly", "1", "UTC", "") }
+  }
+
+  @Test fun scheduleCreatePatchShapes() {
+    val timing = ScheduleTiming.build("daily", "08:15", "UTC", "")
+    val sessionPatch = scheduleCreatePatch("  T  ", " P ", timing, "session", "sess-1", "/ignored")
+    assertEquals("T", prim(sessionPatch, "title")?.content)
+    assertEquals("P", prim(sessionPatch, "prompt")?.content)
+    assertEquals(timing, sessionPatch["timing"])
+    val sessionTarget = sessionPatch["target"] as JsonObject
+    assertEquals("session", prim(sessionTarget, "kind")?.content)
+    assertEquals("sess-1", prim(sessionTarget, "sessionId")?.content)
+
+    val newPatch = scheduleCreatePatch("T", "P", timing, "new_once", "", "/work", agentPreset = "preset-a")
+    val create = (newPatch["target"] as JsonObject)["create"] as JsonObject
+    assertEquals("/work", prim(create, "cwd")?.content)
+    assertEquals("preset-a", prim(create, "agentPreset")?.content)
+
+    val bareCreate = scheduleCreatePatch("T", "P", timing, "new", "", "  ")
+    assertEquals(JsonObject(emptyMap()), (bareCreate["target"] as JsonObject)["create"])
+
+    assertIae("Enter a name and task instructions") { scheduleCreatePatch(" ", "P", timing, "new", "", "") }
+    assertIae("Choose a session to reuse") { scheduleCreatePatch("T", "P", timing, "session", " ", "") }
+    assertIae("Choose a delivery target") { scheduleCreatePatch("T", "P", timing, "weekly", "", "") }
+  }
+
+  @Test fun scheduleEditPatchDiffs() {
+    val timing = ScheduleTiming.build("every", "3600", "", "")
+    val task = ScheduleTask(
+      id = "t1", title = "Old", prompt = "old prompt", kind = "daily", status = "active",
+      scheduledAt = null, target = null, timeZone = "UTC", updatedAt = 5L, executionActive = false,
+      targetAgentPreset = "preset-x",
+    )
+    val onlyPrompt = scheduleEditPatch(task, "Old", "new prompt", timingChanged = false, timing, targetChanged = false, "new_once", "", "/w")
+    assertEquals(setOf("prompt"), onlyPrompt.keys)
+    assertEquals("new prompt", prim(onlyPrompt, "prompt")?.content)
+
+    val nothing = scheduleEditPatch(task, "Old", "old prompt", false, timing, false, "new_once", "", "/w")
+    assertEquals(0, nothing.size)
+
+    val full = scheduleEditPatch(task, "New", "old prompt", timingChanged = true, timing, targetChanged = true, "new", "", "/proj")
+    assertEquals(setOf("title", "timing", "target"), full.keys)
+    val create = (full["target"] as JsonObject)["create"] as JsonObject
+    assertEquals("/proj", prim(create, "cwd")?.content)
+    // Existing agent preset preserved through the edit target build.
+    assertEquals("preset-x", prim(create, "agentPreset")?.content)
+
+    assertIae("Enter a name and task instructions") {
+      scheduleEditPatch(task, "", "p", false, timing, false, "new", "", "")
+    }
+    assertIae("Choose a session to reuse") {
+      scheduleEditPatch(task, "Old", "old prompt", false, timing, true, "session", "", "")
+    }
+  }
+
+  @Test fun parseScheduleTaskViewFields() {
+    val task = parseScheduleTask(
+      obj(
+        """{"id":"t9","title":"Job","kind":"weekly","status":"active","updatedAt":99,"target":{"kind":"new_once","create":{"cwd":"/work","agentPreset":"p1"}},"time":"09:00:00","weekdays":[1,3,5],"expression":"0 9 * * 1"}"""
+      )
+    )!!
+    assertEquals("new_once", task.targetKind)
+    assertEquals("/work", task.targetCwd)
+    assertEquals("p1", task.targetAgentPreset)
+    assertEquals("09:00:00", task.time)
+    assertEquals(listOf(1, 3, 5), task.weekdays)
+    assertEquals("0 9 * * 1", task.expression)
+    assertEquals(99L, task.updatedAt)
+
+    val sessionTask = parseScheduleTask(
+      obj("""{"id":"t10","target":{"kind":"session","sessionId":"sess-7"},"afterSeconds":300}""")
+    )!!
+    assertEquals("session", sessionTask.targetKind)
+    assertEquals("sess-7", sessionTask.targetSessionId)
+    assertEquals(300L, sessionTask.afterSeconds)
+    assertEquals(listOf(2, 4), parseScheduleTask(obj("""{"id":"t11","weekdays":"2,4"}"""))!!.weekdays)
+    assertNull(parseScheduleTask(obj("""{"title":"no id"}""")))
+    assertNull(parseScheduleTask(null))
   }
 
   @Test fun parseFsList_defensiveVariants() {

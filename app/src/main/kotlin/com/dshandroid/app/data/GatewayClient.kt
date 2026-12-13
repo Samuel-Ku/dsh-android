@@ -613,6 +613,51 @@ class GatewayClient(
     return parseHostDayStats(parsed)
   }
 
+  // -- Batch 7d: schedule writes --------------------------------------------------
+
+  override suspend fun scheduleView(id: String): ScheduleTask {
+    val value = rpc("schedule.view", buildJsonObject { put("id", id) }) as? JsonObject
+    return parseScheduleTask(value)
+      ?: throw GatewayException(code = "bad-schedule-response", message = "schedule.view response has no task")
+  }
+
+  override suspend fun scheduleCreate(patch: JsonObject): ScheduleTask = scheduleResult("schedule.create", patch)
+
+  override suspend fun scheduleEdit(id: String, expectedUpdatedAt: Long?, patch: JsonObject): ScheduleTask {
+    val payload = buildJsonObject {
+      put("id", id)
+      put("action", "update")
+      if (expectedUpdatedAt != null) put("expectedUpdatedAt", expectedUpdatedAt)
+      put("patch", patch)
+    }
+    return scheduleResult("schedule.edit", payload)
+  }
+
+  override suspend fun scheduleDelete(id: String, expectedUpdatedAt: Long?) {
+    val payload = buildJsonObject {
+      put("id", id)
+      put("action", "delete")
+      if (expectedUpdatedAt != null) put("expectedUpdatedAt", expectedUpdatedAt)
+    }
+    val value = rpc("schedule.edit", payload) as? JsonObject
+    if (value?.bool("deleted") != true) {
+      throw GatewayException(code = "bad-schedule-response", message = "schedule delete not confirmed")
+    }
+  }
+
+  override suspend fun scheduleRun(id: String) {
+    val value = rpc("schedule.run", buildJsonObject { put("id", id) }) as? JsonObject
+    if (value?.str("id").isNullOrBlank()) {
+      throw GatewayException(code = "bad-schedule-response", message = "schedule.run response has no id")
+    }
+  }
+
+  private suspend fun scheduleResult(method: String, payload: JsonObject): ScheduleTask {
+    val value = rpc(method, payload) as? JsonObject
+    return parseScheduleTask(value)
+      ?: throw GatewayException(code = "bad-schedule-response", message = "$method response has no task id")
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**

@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -12,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 /**
  * Wire models + defensive parsing for the dsh-remote gateway protocol.
@@ -758,35 +761,254 @@ data class ScheduleTask(
   val timeZone: String?,
   val updatedAt: Long?,
   val executionActive: Boolean,
+  // Batch 7d extensions (schedule.view target/timing detail; all defaulted for compat).
+  val targetKind: String? = null,
+  val targetSessionId: String? = null,
+  val targetCwd: String? = null,
+  val afterSeconds: Long? = null,
+  val everySeconds: Long? = null,
+  val time: String? = null,
+  val expression: String? = null,
+  val rrule: String? = null,
+  val weekdays: List<Int> = emptyList(),
+  val targetAgentPreset: String? = null,
 )
 
 data class SchedulePage(val items: List<ScheduleTask>, val total: Int)
 
 /**
+ * Parses one schedule task object (list item or schedule.view result).
+ * Title falls back prompt.take(40) → id.take(8); id-less objects → null.
+ * Target detail comes from the nested target{kind,sessionId,create{cwd,
+ * agentPreset}} object; timing detail from flat afterSeconds/everySeconds/
+ * time/expression/rrule/weekdays fields (array or comma-string weekdays).
+ */
+fun parseScheduleTask(t: JsonObject?): ScheduleTask? {
+  if (t == null) return null
+  val id = t.str("id")?.takeIf { it.isNotBlank() } ?: return null
+  val prompt = t.str("prompt")
+  val target = t.obj("target")
+  val create = target?.obj("create")
+  val weekdays = when (val w = t["weekdays"]) {
+    is kotlinx.serialization.json.JsonArray -> w.mapNotNull { (it as? JsonPrimitive)?.let { p -> p.longOrNull ?: p.content.toLongOrNull() }?.toInt() }
+    is JsonPrimitive -> w.content.split(',').mapNotNull { it.trim().toIntOrNull() }
+    else -> emptyList()
+  }
+  return ScheduleTask(
+    id = id,
+    title = t.str("title") ?: prompt?.take(40) ?: id.take(8),
+    prompt = prompt,
+    kind = t.str("kind"),
+    status = t.str("status"),
+    scheduledAt = t.str("scheduledAt"),
+    target = t.str("target"),
+    timeZone = t.str("timeZone"),
+    updatedAt = t.lng("updatedAt"),
+    executionActive = t.bool("executionActive") ?: false,
+    targetKind = target?.str("kind"),
+    targetSessionId = target?.str("sessionId"),
+    targetCwd = create?.str("cwd"),
+    afterSeconds = t.lng("afterSeconds") ?: t.lng("after_seconds"),
+    everySeconds = t.lng("everySeconds") ?: t.lng("every_seconds"),
+    time = t.str("time"),
+    expression = t.str("expression"),
+    rrule = t.str("rrule"),
+    weekdays = weekdays,
+    targetAgentPreset = create?.str("agentPreset"),
+  )
+}
+
+/**
  * Parses a schedule.list value {items:[...], total}. Id-less items skipped;
- * title falls back prompt.take(40) → id.take(8); missing total → items.size.
+ * missing total → items.size.
  */
 fun parseSchedulePage(value: JsonElement?): SchedulePage {
   val o = value as? JsonObject ?: return SchedulePage(emptyList(), 0)
   val arr = o["items"] as? kotlinx.serialization.json.JsonArray ?: return SchedulePage(emptyList(), 0)
-  val items = arr.mapNotNull { el ->
-    val t = el as? JsonObject ?: return@mapNotNull null
-    val id = t.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-    val prompt = t.str("prompt")
-    ScheduleTask(
-      id = id,
-      title = t.str("title") ?: prompt?.take(40) ?: id.take(8),
-      prompt = prompt,
-      kind = t.str("kind"),
-      status = t.str("status"),
-      scheduledAt = t.str("scheduledAt"),
-      target = t.str("target"),
-      timeZone = t.str("timeZone"),
-      updatedAt = t.lng("updatedAt"),
-      executionActive = t.bool("executionActive") ?: false,
-    )
-  }
+  val items = arr.mapNotNull { parseScheduleTask(it as? JsonObject) }
   return SchedulePage(items = items, total = o.lng("total")?.toInt() ?: items.size)
+}
+
+/**
+ * Builds + validates a schedule timing object (own implementation of the
+ * host validation rules; wire shapes mirror the original editor exactly).
+ *
+ * Kinds: after/every (seconds), rrule, at (RFC3339-with-offset string, or
+ * local date+time with IANA zone), cron, daily, weekly. Zone validation via
+ * java.time.ZoneId — note: java.time needs API 26+ on Android; failures of
+ * any kind (incl. missing class on API 24-25) map to the same
+ * IllegalArgumentException so old devices degrade instead of crashing.
+ */
+object ScheduleTiming {
+  private val OFFSET_REGEX = Regex(".*(Z|[+-]\\d\\d:\\d\\d)\$", RegexOption.IGNORE_CASE)
+  private val LOCAL_AT_REGEX = Regex("^(\\d{4}-\\d\\d-\\d\\d)[T ](\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d{1,3})?)?)\$")
+  private val HHMM_REGEX = Regex("^\\d\\d:\\d\\d\$")
+
+  fun build(kind: String, timingValue: String, zone: String, weekdaysRaw: String): JsonObject {
+    val value = timingValue.trim()
+    val z = zone.trim()
+    if (value.isEmpty()) throw IllegalArgumentException("Enter a trigger time or repeat rule.")
+    return when (kind) {
+      "after", "every" -> {
+        if (!value.all { it.isDigit() }) {
+          throw IllegalArgumentException("Enter valid seconds (at least 60 for a fixed interval).")
+        }
+        val seconds = value.toLongOrNull()
+          ?: throw IllegalArgumentException("Enter valid seconds (at least 60 for a fixed interval).")
+        if (seconds < if (kind == "after") 1L else 60L) {
+          throw IllegalArgumentException("Enter valid seconds (at least 60 for a fixed interval).")
+        }
+        val key = if (kind == "after") "after_seconds" else "every_seconds"
+        kotlinx.serialization.json.buildJsonObject {
+          put("kind", kind)
+          put(key, seconds)
+        }
+      }
+      "rrule" -> kotlinx.serialization.json.buildJsonObject {
+        put("kind", kind)
+        put("rrule", value.replace("\r\n", "\n"))
+      }
+      "at" -> {
+        if ((value.contains('T') || value.contains('t')) && OFFSET_REGEX.matches(value)) {
+          kotlinx.serialization.json.buildJsonObject {
+            put("kind", kind)
+            put("at", value)
+          }
+        } else {
+          requireZone(z)
+          val m = LOCAL_AT_REGEX.matchEntire(value)
+            ?: throw IllegalArgumentException("Use YYYY-MM-DD HH:mm or an RFC 3339 timestamp with an offset.")
+          kotlinx.serialization.json.buildJsonObject {
+            put("kind", kind)
+            put("at", kotlinx.serialization.json.buildJsonObject {
+              put("date", m.groupValues[1])
+              put("time", localTime(m.groupValues[2]))
+              put("time_zone", z)
+            })
+          }
+        }
+      }
+      "cron" -> {
+        requireZone(z)
+        kotlinx.serialization.json.buildJsonObject {
+          put("kind", kind)
+          put("cron", kotlinx.serialization.json.buildJsonObject {
+            put("expression", value)
+            put("time_zone", z)
+          })
+        }
+      }
+      "daily" -> {
+        requireZone(z)
+        kotlinx.serialization.json.buildJsonObject {
+          put("kind", kind)
+          put("daily", kotlinx.serialization.json.buildJsonObject {
+            put("time", localTime(value))
+            put("time_zone", z)
+          })
+        }
+      }
+      "weekly" -> {
+        requireZone(z)
+        val days = weekdaysRaw.split(Regex("[,，\\s]+")).filter { it.isNotEmpty() }
+          .map { it.toIntOrNull() ?: throw IllegalArgumentException("Enter distinct weekday numbers 1–7 (Monday through Sunday).") }
+        if (days.isEmpty() || days.any { it !in 1..7 } || days.distinct().size != days.size) {
+          throw IllegalArgumentException("Enter distinct weekday numbers 1–7 (Monday through Sunday).")
+        }
+        kotlinx.serialization.json.buildJsonObject {
+          put("kind", kind)
+          put("weekly", kotlinx.serialization.json.buildJsonObject {
+            put("time", localTime(value))
+            put("time_zone", z)
+            put("weekdays", kotlinx.serialization.json.buildJsonArray { for (d in days.sorted()) add(JsonPrimitive(d)) })
+          })
+        }
+      }
+      else -> throw IllegalArgumentException("Unsupported rule kind.")
+    }
+  }
+
+  private fun localTime(v: String): String = if (HHMM_REGEX.matches(v)) "$v:00" else v
+
+  private fun requireZone(zone: String) {
+    if (zone.isEmpty()) throw IllegalArgumentException("Enter an IANA time zone.")
+    try {
+      java.time.ZoneId.of(zone)
+    } catch (_: Throwable) {
+      throw IllegalArgumentException("Unrecognized IANA time zone.")
+    }
+  }
+}
+
+private fun scheduleTarget(
+  destination: String,
+  sessionId: String,
+  cwd: String,
+  agentPreset: String?,
+): JsonObject = when (destination) {
+  "session" -> {
+    if (sessionId.isBlank()) throw IllegalArgumentException("Choose a session to reuse.")
+    kotlinx.serialization.json.buildJsonObject {
+      put("kind", "session")
+      put("sessionId", sessionId)
+    }
+  }
+  "new", "new_once" -> kotlinx.serialization.json.buildJsonObject {
+    put("kind", destination)
+    put("create", kotlinx.serialization.json.buildJsonObject {
+      if (cwd.isNotBlank()) put("cwd", cwd)
+      if (!agentPreset.isNullOrBlank()) put("agentPreset", agentPreset)
+    })
+  }
+  else -> throw IllegalArgumentException("Choose a delivery target.")
+}
+
+/** Full create patch {title,prompt,timing,target}; title/prompt required non-blank. */
+fun scheduleCreatePatch(
+  title: String,
+  prompt: String,
+  timing: JsonObject,
+  destination: String,
+  sessionId: String,
+  cwd: String,
+  agentPreset: String? = null,
+): JsonObject {
+  val t = title.trim()
+  val p = prompt.trim()
+  if (t.isEmpty() || p.isEmpty()) throw IllegalArgumentException("Enter a name and task instructions.")
+  return kotlinx.serialization.json.buildJsonObject {
+    put("title", t)
+    put("prompt", p)
+    put("timing", timing)
+    put("target", scheduleTarget(destination, sessionId, cwd, agentPreset))
+  }
+}
+
+/**
+ * Diff patch for an existing task: title/prompt included only when changed
+ * (trimmed compare), timing only when [timingChanged], target only when
+ * [targetChanged] (create-targets preserve the task's existing agentPreset).
+ */
+fun scheduleEditPatch(
+  task: ScheduleTask,
+  title: String,
+  prompt: String,
+  timingChanged: Boolean,
+  timing: JsonObject,
+  targetChanged: Boolean,
+  destination: String,
+  sessionId: String,
+  cwd: String,
+): JsonObject {
+  val t = title.trim()
+  val p = prompt.trim()
+  if (t.isEmpty() || p.isEmpty()) throw IllegalArgumentException("Enter a name and task instructions.")
+  return kotlinx.serialization.json.buildJsonObject {
+    if (t != task.title) put("title", t)
+    if (p != task.prompt) put("prompt", p)
+    if (timingChanged) put("timing", timing)
+    if (targetChanged) put("target", scheduleTarget(destination, sessionId, cwd, task.targetAgentPreset))
+  }
 }
 
 data class HostDayStat(val date: String, val tokensTotal: Long, val costText: String?)

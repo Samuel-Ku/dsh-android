@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -277,12 +278,16 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { markupImage = null },
         )
     }
+    var editingSchedule by remember { mutableStateOf<com.dshandroid.app.data.ScheduleTask?>(null) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var deleteConfirm by remember { mutableStateOf<com.dshandroid.app.data.ScheduleTask?>(null) }
     if (schedulesOpen) {
         AlertDialog(
             onDismissRequest = { schedulesOpen = false },
             title = { Text("Host schedules") },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    state.scheduleFeedback?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     state.schedulesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (state.schedulesLoading) Text("Loading schedules…")
                     if (!state.schedulesLoading && state.scheduleTasks.isEmpty() && state.schedulesError == null) {
@@ -299,12 +304,134 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             task.prompt?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text("Edit") }
+                                TextButton(
+                                    onClick = { vm.runSchedule(task) },
+                                    enabled = !state.scheduleSaving && !task.executionActive,
+                                ) { Text("Run now") }
+                                if (task.status == "active" || task.status == "paused") {
+                                    TextButton(onClick = { vm.toggleSchedule(task) }, enabled = !state.scheduleSaving) {
+                                        Text(if (task.status == "active") "Pause" else "Resume")
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { deleteConfirm = task },
+                                    enabled = !state.scheduleSaving,
+                                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                ) { Text("Delete") }
+                            }
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { vm.loadSchedules() }) { Text("Refresh") } },
-            dismissButton = { TextButton(onClick = { schedulesOpen = false }) { Text("Close") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { editingSchedule = null; editorOpen = true }) { Text("New task") }
+                    TextButton(onClick = { schedulesOpen = false }) { Text("Close") }
+                }
+            },
+        )
+    }
+    deleteConfirm?.let { task ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = null },
+            title = { Text("Delete automation?") },
+            text = { Text("Delete \"${task.title}\" and its saved delivery history? Already delivered messages remain.") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteSchedule(task); deleteConfirm = null }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text("Cancel") } },
+        )
+    }
+    if (editorOpen) {
+        val task = editingSchedule
+        var eTitle by remember(task?.id) { mutableStateOf(task?.title ?: "") }
+        var ePrompt by remember(task?.id) { mutableStateOf(task?.prompt ?: "") }
+        var eKind by remember(task?.id) { mutableStateOf(task?.kind ?: "at") }
+        var eTiming by remember(task?.id) {
+            mutableStateOf(
+                when (task?.kind) {
+                    "at" -> task.scheduledAt ?: ""
+                    "after" -> task.afterSeconds?.toString() ?: ""
+                    "every" -> task.everySeconds?.toString() ?: ""
+                    "daily", "weekly" -> task.time ?: ""
+                    "cron" -> task.expression ?: ""
+                    "rrule" -> task.rrule ?: ""
+                    else -> ""
+                },
+            )
+        }
+        var eZone by remember(task?.id) { mutableStateOf(task?.timeZone ?: java.time.ZoneId.systemDefault().id) }
+        var eWeekdays by remember(task?.id) { mutableStateOf(task?.weekdays?.joinToString(",") ?: "") }
+        var eDest by remember(task?.id) { mutableStateOf(task?.targetKind ?: "new_once") }
+        var eSessionId by remember(task?.id) { mutableStateOf(task?.targetSessionId ?: "") }
+        var eCwd by remember(task?.id) { mutableStateOf(task?.targetCwd ?: "") }
+        AlertDialog(
+            onDismissRequest = { editorOpen = false },
+            title = { Text(if (task == null) "New automation" else "Edit automation") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(eTitle, { eTitle = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(ePrompt, { ePrompt = it }, label = { Text("Instructions") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+                    Text("Trigger", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("at", "after", "every", "daily", "weekly", "cron", "rrule").forEach { k ->
+                            TextButton(onClick = { eKind = k }) {
+                                Text(if (eKind == k) "● $k" else k)
+                            }
+                        }
+                    }
+                    val timingLabel = when (eKind) {
+                        "after" -> "Delay in seconds"
+                        "every" -> "Interval in seconds (min 60)"
+                        "cron" -> "Five-field cron expression"
+                        "rrule" -> "DTSTART + RRULE"
+                        "at" -> "Date and time (YYYY-MM-DD HH:mm or RFC 3339 with offset)"
+                        else -> "Local time (HH:mm)"
+                    }
+                    OutlinedTextField(eTiming, { eTiming = it }, label = { Text(timingLabel) }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+                    if (eKind in listOf("at", "daily", "weekly", "cron")) {
+                        OutlinedTextField(eZone, { eZone = it }, label = { Text("IANA time zone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (eKind == "weekly") {
+                        OutlinedTextField(eWeekdays, { eWeekdays = it }, label = { Text("Weekdays (1=Mon..7=Sun)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    Text("Deliver to", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("session" to "Existing session", "new_once" to "New once, reuse", "new" to "New each time").forEach { (v, label) ->
+                            TextButton(onClick = { eDest = v }) { Text(if (eDest == v) "● $label" else label) }
+                        }
+                    }
+                    if (eDest == "session") {
+                        Text("Session", style = MaterialTheme.typography.labelMedium)
+                        state.sessions.take(8).forEach { s ->
+                            TextButton(onClick = { eSessionId = s.sessionId }) {
+                                Text((if (eSessionId == s.sessionId) "● " else "") + s.title.ifBlank { s.sessionId.take(8) }, maxLines = 1)
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(eCwd, { eCwd = it }, label = { Text("Workspace path on host (blank = default)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    state.schedulesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.saveScheduleEditor(task, eTitle, ePrompt, eKind, eTiming, eZone, eWeekdays, eDest, eSessionId, eCwd)
+                        editorOpen = false
+                    },
+                    enabled = !state.scheduleSaving && eTitle.isNotBlank() && ePrompt.isNotBlank(),
+                ) { Text(if (state.scheduleSaving) "Saving…" else "Save to host") }
+            },
+            dismissButton = { TextButton(onClick = { editorOpen = false }) { Text("Cancel") } },
         )
     }
     if (approvalHistoryOpen) {

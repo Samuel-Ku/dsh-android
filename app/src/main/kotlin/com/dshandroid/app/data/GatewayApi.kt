@@ -195,4 +195,21 @@ interface GatewayApi {
 
   /** GET /stats/summary?days=N — per-day token/cost totals (empty on malformed body). */
   suspend fun hostStatsSummary(days: Int = 7): List<HostDayStat>
+
+  // -- Batch 7d: schedule writes --------------------------------------------------
+
+  /** schedule.view by id (full task incl. target/timing detail). */
+  suspend fun scheduleView(id: String): ScheduleTask
+
+  /** schedule.create with a full patch; result must carry an id. */
+  suspend fun scheduleCreate(patch: JsonObject): ScheduleTask
+
+  /** schedule.edit action=update with optimistic-concurrency expectedUpdatedAt. */
+  suspend fun scheduleEdit(id: String, expectedUpdatedAt: Long?, patch: JsonObject): ScheduleTask
+
+  /** schedule.edit action=delete; requires result.deleted==true. */
+  suspend fun scheduleDelete(id: String, expectedUpdatedAt: Long?)
+
+  /** schedule.run now; result must carry an id. */
+  suspend fun scheduleRun(id: String)
 }

@@ -129,6 +129,8 @@ data class AppUiState(
     val schedulesLoading: Boolean = false,
     val schedulesError: String? = null,
     val hostStats: List<com.dshandroid.app.data.HostDayStat> = emptyList(),
+    val scheduleSaving: Boolean = false,
+    val scheduleFeedback: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -1252,6 +1254,130 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { c.hostStatsSummary(7) }
                 .onSuccess { _state.update { s -> s.copy(hostStats = it) } }
+        }
+    }
+
+    fun saveScheduleEditor(
+        original: com.dshandroid.app.data.ScheduleTask?,
+        title: String, prompt: String, kind: String, timingValue: String,
+        zone: String, weekdays: String, destination: String, sessionId: String, cwd: String,
+    ) {
+        val c = client ?: return
+        _state.update { it.copy(scheduleSaving = true, schedulesError = null, scheduleFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val timing = com.dshandroid.app.data.ScheduleTiming.build(kind, timingValue, zone, weekdays)
+                if (original == null) {
+                    val patch = com.dshandroid.app.data.scheduleCreatePatch(title, prompt, timing, destination, sessionId, cwd)
+                    scheduleWrite("schedule.create", patch) { c.scheduleCreate(patch) }
+                } else {
+                    val fresh = c.scheduleView(original.id)
+                    if (fresh.updatedAt != original.updatedAt) {
+                        throw IllegalStateException("This automation was changed elsewhere — refresh and reopen the editor.")
+                    }
+                    val timingChanged = kind != original.kind || zone != (original.timeZone ?: "") ||
+                        timingValue != initialTimingValue(original) || weekdays != original.weekdays.joinToString(",")
+                    val targetChanged = destination != original.targetKind ||
+                        if (destination == "session") sessionId != original.targetSessionId else cwd != (original.targetCwd ?: "")
+                    val patch = com.dshandroid.app.data.scheduleEditPatch(
+                        original, title, prompt, timingChanged, timing, targetChanged, destination, sessionId, cwd,
+                    )
+                    if (patch.isEmpty()) {
+                        _state.update { it.copy(scheduleSaving = false) }
+                        return@launch
+                    }
+                    val payload = kotlinx.serialization.json.buildJsonObject {
+                        put("id", kotlinx.serialization.json.JsonPrimitive(original.id))
+                        put("action", kotlinx.serialization.json.JsonPrimitive("update"))
+                        put("expectedUpdatedAt", original.updatedAt?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+                        put("patch", patch)
+                    }
+                    scheduleWrite("schedule.edit", payload) { c.scheduleEdit(original.id, original.updatedAt, patch) }
+                }
+                _state.update { it.copy(scheduleFeedback = "Saved to host.", scheduleSaving = false) }
+                loadSchedules()
+            } catch (e: com.dshandroid.app.data.OperationsPendingException) {
+                refreshPendingOps()
+                _state.update {
+                    it.copy(scheduleSaving = false, schedulesError = "Write unconfirmed (operation ${e.operationId}). Check Pending operations before retrying.")
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(scheduleSaving = false, schedulesError = e.message ?: "Save failed") }
+            }
+        }
+    }
+
+    private fun initialTimingValue(task: com.dshandroid.app.data.ScheduleTask): String = when (task.kind) {
+        "at" -> task.scheduledAt ?: ""
+        "after" -> task.afterSeconds?.toString() ?: ""
+        "every" -> task.everySeconds?.toString() ?: ""
+        "daily", "weekly" -> task.time ?: ""
+        "cron" -> task.expression ?: ""
+        "rrule" -> task.rrule ?: ""
+        else -> task.scheduledAt ?: ""
+    }
+
+    private suspend fun scheduleWrite(method: String, payload: JsonObject, direct: suspend () -> Unit) {
+        val c = client ?: return
+        if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
+            opsExecutor!!.execute(method, payload, null)
+        } else {
+            direct()
+        }
+    }
+
+    fun runSchedule(task: com.dshandroid.app.data.ScheduleTask) {
+        val c = client ?: return
+        viewModelScope.launch {
+            try {
+                val payload = kotlinx.serialization.json.buildJsonObject {
+                    put("id", kotlinx.serialization.json.JsonPrimitive(task.id))
+                }
+                scheduleWrite("schedule.run", payload) { c.scheduleRun(task.id) }
+                _state.update { it.copy(scheduleFeedback = "Host confirmed delivery (not completion).") }
+                loadSchedules()
+            } catch (e: Exception) {
+                _state.update { it.copy(schedulesError = e.message) }
+            }
+        }
+    }
+
+    fun toggleSchedule(task: com.dshandroid.app.data.ScheduleTask) {
+        val c = client ?: return
+        val activate = task.status == "paused"
+        viewModelScope.launch {
+            try {
+                val patch = kotlinx.serialization.json.buildJsonObject {
+                    put("active", kotlinx.serialization.json.JsonPrimitive(activate))
+                }
+                val payload = kotlinx.serialization.json.buildJsonObject {
+                    put("id", kotlinx.serialization.json.JsonPrimitive(task.id))
+                    put("action", kotlinx.serialization.json.JsonPrimitive("update"))
+                    put("expectedUpdatedAt", task.updatedAt?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+                    put("patch", patch)
+                }
+                scheduleWrite("schedule.edit", payload) { c.scheduleEdit(task.id, task.updatedAt, patch) }
+                loadSchedules()
+            } catch (e: Exception) {
+                _state.update { it.copy(schedulesError = e.message) }
+            }
+        }
+    }
+
+    fun deleteSchedule(task: com.dshandroid.app.data.ScheduleTask) {
+        val c = client ?: return
+        viewModelScope.launch {
+            try {
+                val payload = kotlinx.serialization.json.buildJsonObject {
+                    put("id", kotlinx.serialization.json.JsonPrimitive(task.id))
+                    put("action", kotlinx.serialization.json.JsonPrimitive("delete"))
+                    put("expectedUpdatedAt", task.updatedAt?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+                }
+                scheduleWrite("schedule.edit", payload) { c.scheduleDelete(task.id, task.updatedAt) }
+                loadSchedules()
+            } catch (e: Exception) {
+                _state.update { it.copy(schedulesError = e.message) }
+            }
         }
     }
 
