@@ -133,6 +133,12 @@ class E2eeValidatorTest {
     assertEquals(0L, badBody.retryAfterMs)
   }
 
+  @Test fun e2eeDnsResolvesDummyHostToLoopback() {
+    val addrs = e2eeDns.lookup(E2eeValidator.NAME)
+    assertEquals(1, addrs.size)
+    assertEquals("127.0.0.1", addrs[0].hostAddress)
+  }
+
   private companion object {
     // Self-signed EC fixtures generated with keytool:
     // GOOD: CN+SAN dsh-remote-e2ee.local, validity 2026→2036.

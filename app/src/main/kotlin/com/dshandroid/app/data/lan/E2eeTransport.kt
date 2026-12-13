@@ -363,8 +363,23 @@ class E2eeSocketFactory(
 }
 
 /** OkHttp client over the relay socket factory (same timeouts as GatewayClient). */
+/**
+ * OkHttp resolves the request host before invoking the socket factory, so
+ * the dummy E2EE host must resolve locally; the factory ignores the
+ * address and dials the relay instead.
+ */
+val e2eeDns: okhttp3.Dns = object : okhttp3.Dns {
+  override fun lookup(hostname: String): List<java.net.InetAddress> =
+    if (hostname == E2eeValidator.NAME) {
+      listOf(java.net.InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
+    } else {
+      okhttp3.Dns.SYSTEM.lookup(hostname)
+    }
+}
+
 fun e2eeOkHttpClient(factory: E2eeSocketFactory, deviceSecret: String? = null, deviceId: String? = null): OkHttpClient {
   val builder = OkHttpClient.Builder()
+    .dns(e2eeDns)
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
