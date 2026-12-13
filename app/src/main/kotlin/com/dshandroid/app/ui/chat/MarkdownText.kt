@@ -169,7 +169,7 @@ private fun GenUiBlock(source: String, fg: Color) {
     androidx.compose.material3.Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
             Text("DSH UI · read-only", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            GenUiRoot(spec, fg, depth = 0, budget = intArrayOf(240))
+            GenUiRoot(spec, fg, depth = 0, budget = intArrayOf(0))
         }
     }
 }
@@ -179,9 +179,12 @@ private fun GenUiRoot(spec: kotlinx.serialization.json.JsonElement, fg: Color, d
     when (spec) {
         is kotlinx.serialization.json.JsonArray -> spec.forEach { GenUiNode(it, fg, depth, budget) }
         is kotlinx.serialization.json.JsonObject -> {
-            spec.gStr("title")?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = fg) }
-            if (spec.containsKey("type")) GenUiNode(spec, fg, depth, budget)
-            else spec.gArr("items").forEach { GenUiNode(it, fg, depth, budget) }
+            if (spec.containsKey("type")) {
+                GenUiNode(spec, fg, depth, budget)
+            } else {
+                spec.gStr("title")?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = fg) }
+                spec.gArr("items").forEach { GenUiNode(it, fg, depth, budget) }
+            }
         }
         else -> Text(spec.toString(), color = fg)
     }
@@ -314,7 +317,14 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
                 }
             }
         }
-        "chart" -> GenUiChart(n, fg)
+        "chart", "bar", "bars", "line", "donut", "line-chart", "bar-chart" -> GenUiChart(
+            n, fg,
+            kindHint = when (n.gStr("type")) {
+                "line", "line-chart" -> "line"
+                "donut" -> "donut"
+                else -> null
+            },
+        )
         "code", "json" -> CodeBlock(n.gStr("code") ?: n.toString(), fg)
         "image" -> Text("[image unavailable in preview]", color = fg, style = MaterialTheme.typography.bodySmall)
         "row", "col", "grid", "card" -> Column {
@@ -323,9 +333,21 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
             items.forEach { GenUiNode(it, fg, depth + 1, budget) }
         }
         else -> {
+            val dataRows = n.gArr("data").mapNotNull { el ->
+                val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val label = o.gStr("label", "name") ?: return@mapNotNull null
+                val value = o.gNum("value") ?: return@mapNotNull null
+                "$label: $value"
+            }
             val fallback = n.gStr("title", "label", "content", "text", "value")
             if (fallback != null) Text(fallback, color = fg, style = MaterialTheme.typography.bodyMedium)
-            else Text("Unsupported: ${n.gStr("type") ?: "block"}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (dataRows.isNotEmpty()) {
+                Column {
+                    dataRows.forEach { Text(it, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)) }
+                }
+            } else if (fallback == null) {
+                Text("Unsupported: ${n.gStr("type") ?: "block"}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -388,8 +410,8 @@ private fun GenUiTableCell(cell: kotlinx.serialization.json.JsonElement, type: S
 }
 
 @Composable
-private fun GenUiChart(n: kotlinx.serialization.json.JsonObject, fg: Color) {
-    val kind = n.gStr("kind") ?: "bars"
+private fun GenUiChart(n: kotlinx.serialization.json.JsonObject, fg: Color, kindHint: String? = null) {
+    val kind = n.gStr("kind") ?: kindHint ?: "bars"
     var data: List<Pair<String, Double>> = emptyList()
     val series = n.gArr("series")
     val sourceArr = if (series.isNotEmpty()) {
