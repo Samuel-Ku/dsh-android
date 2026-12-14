@@ -492,3 +492,6 @@ S9–S15 між собою паралельні лише в непересічн
 - 2026-12-14: upstream-gap аналіз (`docs/UPSTREAM-GAP-ANALYSIS.md`, клон
   deepseek-harness + живі curl-шейпи) → додано post-1.4.0 кроки S9–S15,
   задачі #13–#19 у трекері. Cut-line 1.4.0 не змінено.
+- 2026-12-14: `/to-spec` → `docs/SPEC-UPSTREAM-GAPS.md`, issue #20
+  (ready-for-agent). Шов тестування: існуючий GatewayApi (один шов), як у
+  SPEC-POLISH; S9–S15 трекають цей спек.
