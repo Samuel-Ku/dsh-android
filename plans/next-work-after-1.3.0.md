@@ -535,3 +535,9 @@ S9–S15 між собою паралельні лише в непересічн
   тестованості без Android runtime. Phone-smoke ВІДКЛАДЕНО: dragonborn
   недоступний під час сесії, локальний debug-ключ несумісний із телефонним
   інсталом без втрати даних.
+- 2026-12-14: S3b ChatController (рішення, стек на S3a): відповіді
+  approvals/questions, explain gating, ops receipts, forkSession, subagents,
+  goal, permissions+queue, inbox, turn-diff+fork/revert — у ChatController;
+  тимчасові хелпери S3a прибрані. Тести: decide, explain-gating, queue steer
+  sequence, permission switch через sendCommand+poll (ChatControllerTest 7/7,
+  suite 382). Smoke S3a+S3b — після відновлення dragonborn (див. PR #25/#26).

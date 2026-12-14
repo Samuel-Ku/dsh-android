@@ -105,6 +105,10 @@ class ChatControllerTest {
             onLeaveSession = { _, _ -> },
             onRefreshSessions = {},
             onRefreshPendingOps = {},
+            journal = com.dshandroid.app.data.cache.ApprovalJournal(dir),
+            opsJournal = com.dshandroid.app.data.cache.OperationsJournal(dir),
+            inboxKeyProvider = { "test-inbox-key" },
+            onSessionsError = {},
         )
     }
 
@@ -169,7 +173,7 @@ class ChatControllerTest {
         var s = controller.state.value
         assertEquals(setOf("rpc-a1"), s.pendingApprovals.keys)
         assertEquals(setOf("rpc-q1"), s.pendingQuestions.keys)
-        assertEquals("bash", controller.pendingApprovalToolName("rpc-a1"))
+        assertEquals("bash", s.pendingApprovals["rpc-a1"]?.toolName)
 
         assertTrue(controller.onFrame(RealtimeFrame.ApprovalResolved(sessionId = "s1", approvalId = "ap1")))
         assertTrue(controller.onFrame(RealtimeFrame.QuestionResolved(sessionId = "s1", questionRpcId = "rpc-q1")))
@@ -204,5 +208,89 @@ class ChatControllerTest {
         awaitCondition(10_000) { controller.state.value.commandOutcomes.isNotEmpty() }
         assertEquals(listOf("Command completed: /compact — done"), controller.state.value.commandOutcomes)
         assertFalse(controller.state.value.sending)
+    }
+
+    @Test
+    fun decideApprovalRemovesPendingAndResponds() {
+        val seen = mutableListOf<List<Any?>>()
+        fake.handlers["respondApproval/4"] = { args -> seen += args; true }
+        controller.onFrame(
+            RealtimeFrame.ApprovalRequested(rpcId = "rpc-a1", sessionId = "s1", approvalId = "ap1", toolName = "bash", reason = "run?"),
+        )
+        controller.decideApproval("rpc-a1", "s1", "ap1", allowed = true)
+        // Pending entry is dropped synchronously, before the RPC completes.
+        assertTrue(controller.state.value.pendingApprovals.isEmpty())
+        awaitCondition { seen.isNotEmpty() }
+        assertEquals(listOf("rpc-a1", "s1", "ap1", true), seen[0])
+    }
+
+    @Test
+    fun explainApprovalGatesNonDenialsAndSummarizesDenials() {
+        // Non-denial reason: gated locally, RPC must not be called (no handler registered).
+        controller.explainApproval("s1", "ap1", reason = "user asked")
+        assertEquals(
+            "AI summary is only available for auto-review denials.",
+            controller.state.value.approvalSummaryError,
+        )
+
+        fake.handlers["approvalSummary/3"] = { "denied because policy" }
+        controller.explainApproval("s1", "ap2", reason = "Auto review denied tool \"bash\": dangerous")
+        awaitCondition { controller.state.value.approvalSummaries["s1:ap2"] == "denied because policy" }
+        assertEquals(null, controller.state.value.approvalSummaryLoadingKey)
+    }
+
+    @Test
+    fun queueSteerReadsSnapshotThenUpdatesAccepted() {
+        val updates = mutableListOf<List<Any?>>()
+        fake.handlers["queueState/1"] = {
+            com.dshandroid.app.data.QueueSnapshot(
+                items = listOf(
+                    com.dshandroid.app.data.QueueItem(id = "i1", placement = "queued", text = "hello", content = null),
+                    com.dshandroid.app.data.QueueItem(id = "i2", placement = "queued", text = "world", content = null),
+                ),
+                seq = 7L,
+                running = true,
+            )
+        }
+        fake.handlers["updateQueue/4"] = { args -> updates += args; true }
+
+        controller.updateQueueItem("s1", "i1", "steer")
+        awaitCondition { controller.state.value.queueFeedback == "Host accepted the queue change." }
+        assertEquals(1, updates.size)
+        assertEquals("s1", updates[0][0])
+        assertEquals("i1", updates[0][1])
+        assertEquals("steer", (updates[0][2] as kotlinx.serialization.json.JsonObject)["kind"]?.toString()?.trim('"'))
+        assertFalse(controller.state.value.queueLoading)
+    }
+
+    @Test
+    fun permissionPresetSwitchSendsSlashCommandAndPolls() {
+        val commands = mutableListOf<List<Any?>>()
+        fake.handlers["history/3"] = { HistoryPage(events = emptyList(), hasMore = false, partialReasoning = emptyList()) }
+        fake.handlers["listSkills/1"] = { emptyList<Any>() }
+        fake.handlers["commandStatus/1"] = {
+            CommandOperation(
+                id = "op9", startedAt = 99L, active = false, phase = "completed",
+                executed = true, message = "switched", command = "/permission plan",
+            )
+        }
+        fake.handlers["sendCommand/2"] = { args ->
+            commands += args
+            CommandSubmitResult(
+                ok = true, executed = true, accepted = true,
+                operation = CommandOperation(
+                    id = "op9", startedAt = 99L, active = true, phase = "running",
+                    executed = true, message = null, command = "/permission plan",
+                ),
+            )
+        }
+
+        controller.openSession("s1")
+        awaitCondition { !controller.state.value.loadingHistory }
+
+        controller.setPermissionPreset("s1", "plan")
+        awaitCondition { controller.state.value.permissionFeedback?.startsWith("Requested plan") == true }
+        assertEquals(listOf("s1", "/permission plan"), commands[0])
+        awaitCondition(10_000) { controller.state.value.commandOutcomes.any { it.contains("/permission plan") } }
     }
 }
