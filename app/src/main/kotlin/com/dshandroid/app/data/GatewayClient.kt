@@ -1545,8 +1545,18 @@ class GatewayClient(
     return executeCall(request, timeoutMs)
   }
 
-  /** Bytes variant of [executeCall] with a hard size cap (throws GatewayException when exceeded). */
-  private suspend fun executeBytes(request: Request, timeoutMs: Long, maxBytes: Long): Pair<Int, ByteArray> =
+  /** Bytes variant of [executeCall] with a hard size cap (throws GatewayException when exceeded). Same GET-only retry-on-stale-pool policy as [executeCall]. */
+  private suspend fun executeBytes(request: Request, timeoutMs: Long, maxBytes: Long): Pair<Int, ByteArray> {
+    try {
+      return executeBytesOnce(request, timeoutMs, maxBytes)
+    } catch (e: IOException) {
+      if (!request.method.equals("GET", ignoreCase = true) || !currentCoroutineContext().isActive) throw e
+      httpClient.connectionPool.evictAll()
+      return executeBytesOnce(request, timeoutMs, maxBytes)
+    }
+  }
+
+  private suspend fun executeBytesOnce(request: Request, timeoutMs: Long, maxBytes: Long): Pair<Int, ByteArray> =
     suspendCancellableCoroutine { cont ->
       val call = httpClient.newCall(request)
       call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -1586,8 +1596,30 @@ class GatewayClient(
       })
     }
 
-  /** Executes [request] asynchronously with a per-call timeout; cancellation cancels the call. Returns (status, body). */
-  private suspend fun executeCall(request: Request, timeoutMs: Long): Pair<Int, String> =
+  /**
+   * Executes [request] asynchronously with a per-call timeout; cancellation cancels the call. Returns (status, body).
+   *
+   * GET requests get exactly one retry on an [IOException]: the gateway
+   * (Node) closes pooled keep-alive connections after a few idle seconds,
+   * and with retryOnConnectionFailure disabled a stale pooled connection
+   * surfaces as a spurious EOF / connection reset. Reads are idempotent,
+   * so re-issuing once is safe; non-GET requests (prompt/RPC/PUT) are never
+   * retried — see the class docs on retryOnConnectionFailure.
+   */
+  private suspend fun executeCall(request: Request, timeoutMs: Long): Pair<Int, String> {
+    try {
+      return executeCallOnce(request, timeoutMs)
+    } catch (e: IOException) {
+      if (!request.method.equals("GET", ignoreCase = true) || !currentCoroutineContext().isActive) throw e
+      // The pool may hold several idle connections the gateway already
+      // closed; evict them all so the retry lands on a fresh socket
+      // instead of another stale one.
+      httpClient.connectionPool.evictAll()
+      return executeCallOnce(request, timeoutMs)
+    }
+  }
+
+  private suspend fun executeCallOnce(request: Request, timeoutMs: Long): Pair<Int, String> =
     suspendCancellableCoroutine { cont ->
       val call = httpClient.newCall(request)
       call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)

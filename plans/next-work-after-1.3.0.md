@@ -501,3 +501,14 @@ S9–S15 між собою паралельні лише в непересічн
   TimeZone IDs (EST тощо) проходять клієнтську перевірку — хост лишається
   фінальним валідатором. S6 і S0 виконано одним заходом `/implement`
   (два коміти: спершу docs/S0, потім код S6), lint 0 errors, 367 тестів.
+- 2026-12-14: live QA spec #20 поверхонь на телефоні (debug dragonborn,
+  лок `scripts/phone-lock.sh`): S5 Keystore-міграція, #13 @, #19 read-aloud,
+  #18 handoff PUT — PASS; model settings + editor, workspace mgmt — PASS;
+  doctor/feedback/update шити — PASS. Знайдено й виправлено: Settings-діалог
+  overflow (`ac0987b`), drawer не прокручувався в ландшафті (пункти нижче
+  Task board недосяжні), market EOF на stale keep-alive пулі (GET retry-once
+  + `connectionPool.evictAll()`; POST/Prompt ніколи не ретраїться).
+  Turn-diff: кнопка/шит рендеряться; success-шлях недосяжний наживо —
+  хост тримає `changes.summary` лише в пам'яті живої сесії (старі сесії →
+  коректний 404), свіжих `workspace/changes` на хості не було. Context
+  detail 404 → issue #23 (gateway routing, не клієнт).

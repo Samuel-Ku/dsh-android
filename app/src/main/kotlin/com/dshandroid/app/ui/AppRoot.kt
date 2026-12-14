@@ -277,6 +277,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         gesturesEnabled = true,
         drawerContent = {
             ModalDrawerSheet {
+              Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                 Text("DSH Android", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(16.dp))
                 HorizontalDivider()
@@ -359,6 +360,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     selected = false,
                     onClick = { closeDrawerThen { disconnectConfirm = true } },
                 )
+              }
             }
         },
     ) {
