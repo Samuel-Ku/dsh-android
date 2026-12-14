@@ -383,4 +383,19 @@ interface GatewayApi {
    * when the host shape is unusable. HTTP failures throw [GatewayException].
    */
   suspend fun contextDetail(sessionId: String): ContextDetail?
+  // -- spec #20 ticket 13 -------------------------------------------------------
+
+  /**
+   * Host file-reference index for composer `@` (RPC `fileReferences.list`
+   * {sessionId, query}). Throws [GatewayException] on host failure; callers
+   * fall back to the /fs/list listing for this source only.
+   */
+  suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference>
+
+  /**
+   * Session mention candidates for composer `@` (RPC
+   * `sessionReferenceResolver.candidates` {sessionId, query}). Throws
+   * [GatewayException] on host failure; callers simply drop session rows.
+   */
+  suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate>
 }

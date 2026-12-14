@@ -288,17 +288,26 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             val atToken = remember(composerText) {
                 Regex("(?:^|\\s)@([^\\s@]*)$").find(composerText)?.groupValues?.get(1)
             }
-            LaunchedEffect(atToken) { if (atToken != null) vm.loadAtRefs(sessionId) }
+            LaunchedEffect(atToken) {
+                if (atToken != null) vm.loadAtMentions(sessionId, atToken) else vm.clearAtMentions()
+            }
             if (atToken != null) {
-                val matches = state.atRefEntries.filter {
-                    it.name.contains(atToken, ignoreCase = true) || it.path.contains(atToken, ignoreCase = true)
-                }.take(5)
+                val matches = state.atMentionSuggestions
                 if (matches.isNotEmpty()) {
                     Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        matches.forEach { entry ->
+                        matches.forEach { suggestion ->
                             TextButton(onClick = {
-                                composerText = composerText.substringBeforeLast("@") + "@" + entry.path + " "
-                            }) { Text("@" + entry.name, maxLines = 1) }
+                                composerText = composerText.substringBeforeLast("@") + suggestion.insertText + " "
+                            }) {
+                                Text(suggestion.label, maxLines = 1)
+                                if (suggestion.detail.isNotBlank()) {
+                                    Text(
+                                        "  " + suggestion.detail,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
