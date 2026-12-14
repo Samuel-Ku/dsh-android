@@ -201,6 +201,12 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 14: workspace management (host rows incl. titles/order)
+    val workspaceMgmt: List<com.dshandroid.app.data.WorkspaceMgmtInfo> = emptyList(),
+    val workspaceMgmtLoading: Boolean = false,
+    val workspaceMgmtError: String? = null,
+    val workspaceMgmtFeedback: String? = null,
+    val workspaceMgmtBusyId: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -2361,6 +2367,221 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sessionNotesStore.save(sessionId, text)
             val note = sessionNotesStore.load(sessionId)
             _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
+        }
+    }
+
+    // ---------- spec #20 ticket 14: workspace management ----------
+    // Rename / remove-registration / move-to-top against the host registry.
+    // Every write is single-attempt (never blindly retried): the gateway
+    // wrapper verifies the host echo, then state is refreshed read-back and
+    // the client-local workbench order is re-synced from the host order
+    // (host order is canonical after a refresh).
+
+    /** Loads host workspace rows (titles + accounted sessions) and mirrors ids/paths into [AppUiState.workspaces]. */
+    fun loadWorkspaceMgmt() {
+        val c = client ?: return
+        _state.update { it.copy(workspaceMgmtLoading = true, workspaceMgmtError = null) }
+        viewModelScope.launch {
+            try {
+                refreshWorkspaceMgmtNow(c)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(workspaceMgmtLoading = false, workspaceMgmtError = e.message ?: "Workspace list unavailable")
+                }
+            }
+        }
+    }
+
+    /** Fetches host rows, installs them, mirrors the plain workspace list, and re-syncs local order from host order. */
+    private suspend fun refreshWorkspaceMgmtNow(c: GatewayApi): List<com.dshandroid.app.data.WorkspaceMgmtInfo> {
+        val rows = withContext(Dispatchers.IO) { c.workspaceMgmtList() }
+        _state.update {
+            it.copy(
+                workspaceMgmt = rows,
+                workspaces = rows.map { ws -> Workspace(ws.workspaceId, ws.path) },
+                workspaceMgmtLoading = false,
+            )
+        }
+        setWorkbenchOrder(
+            com.dshandroid.app.data.cache.WorkbenchOrder(
+                workspaceIds = rows.map { it.workspaceId },
+                sessionIds = rows.associate { it.workspaceId to it.sessionIds },
+            ),
+        )
+        return rows
+    }
+
+    fun clearWorkspaceMgmtFeedback() = _state.update { it.copy(workspaceMgmtFeedback = null, workspaceMgmtError = null) }
+
+    /** Validates locally first (web parity); invalid titles never reach the RPC. */
+    fun renameWorkspaceMgmt(workspaceId: String, rawTitle: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val validation = com.dshandroid.app.data.validateWorkspaceTitle(
+            rawTitle, _state.value.workspaceMgmt, workspaceId,
+        )
+        if (!validation.ok) {
+            _state.update { it.copy(workspaceMgmtError = validation.message, workspaceMgmtFeedback = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.renameWorkspace(workspaceId, validation.title) }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val confirmed = rows.firstOrNull { it.workspaceId == workspaceId }?.title == validation.title
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (confirmed) "Workspace name updated on the Host." else null,
+                        workspaceMgmtError = if (confirmed) null
+                        else "Host did not confirm the new workspace name on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Rename failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes a workspace registration only (directory/files/history stay).
+     * Refuses to run without the explicit impact confirmation from the UI.
+     */
+    fun deleteWorkspaceMgmt(workspaceId: String, confirmed: Boolean) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        if (!confirmed) {
+            _state.update {
+                it.copy(workspaceMgmtError = "Removal cancelled — nothing was removed.", workspaceMgmtFeedback = null)
+            }
+            return
+        }
+        val name = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }?.name ?: "workspace"
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.deleteWorkspace(workspaceId) }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val gone = rows.none { it.workspaceId == workspaceId }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (gone) {
+                            "Removed the workspace registration \"$name\"; conversations and files on disk were not deleted."
+                        } else null,
+                        workspaceMgmtError = if (gone) null
+                        else "Host still lists the workspace on read-back; removal was not confirmed.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Remove failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a workspace to the top of the host registry order; local order re-syncs from the returned order. */
+    fun moveWorkspaceToTop(workspaceId: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val order = _state.value.workspaceMgmt.map { it.workspaceId }
+            .ifEmpty { _state.value.workspaces.map { it.workspaceId } }
+        val anchor = com.dshandroid.app.data.firstOtherId(order, workspaceId)
+        if (anchor == null) {
+            _state.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val hostOrder = withContext(Dispatchers.IO) { c.workspaceInsertBefore(workspaceId, anchor) }
+                if (hostOrder.isNotEmpty()) {
+                    setWorkbenchOrder(_state.value.workbenchOrder.copy(workspaceIds = hostOrder))
+                }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val atTop = rows.firstOrNull()?.workspaceId == workspaceId
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (atTop) "Workspace moved to the top on the Host." else null,
+                        workspaceMgmtError = if (atTop) null
+                        else "Host order did not confirm the move to the top on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a session to the top of its workspace's host manual order. */
+    fun moveSessionToTop(workspaceId: String, sessionId: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val row = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
+        val anchor = com.dshandroid.app.data.firstOtherId(row?.sessionIds.orEmpty(), sessionId)
+        if (anchor == null) {
+            _state.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = sessionId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    c.workspaceInsertSessionBefore(workspaceId, sessionId, anchor)
+                }
+                setWorkbenchOrder(
+                    _state.value.workbenchOrder.copy(
+                        sessionIds = _state.value.workbenchOrder.sessionIds + (workspaceId to updated.sessionIds),
+                    ),
+                )
+                val rows = refreshWorkspaceMgmtNow(c)
+                val atTop = rows.firstOrNull { it.workspaceId == workspaceId }?.sessionIds?.firstOrNull() == sessionId
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (atTop) "Conversation moved to the top on the Host." else null,
+                        workspaceMgmtError = if (atTop) null
+                        else "Host order did not confirm the conversation move on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
+            }
         }
     }
 

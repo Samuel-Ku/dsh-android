@@ -221,6 +221,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var attentionOpen by remember { mutableStateOf(false) }
     var hostsOpen by remember { mutableStateOf(false) }
     var workbenchOpen by remember { mutableStateOf(false) }
+    var workspaceMgmtOpen by remember { mutableStateOf(false) }
     var boardsOpen by remember { mutableStateOf(false) }
     var boardsWorkspaceId by remember { mutableStateOf<String?>(null) }
     var doctorOpen by remember { mutableStateOf(false) }
@@ -296,6 +297,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     label = { Text("Workbench") },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Manage workspaces") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadWorkspaceMgmt(); workspaceMgmtOpen = true } },
                 )
                 NavigationDrawerItem(
                     label = { Text("Task board & teams") },
@@ -797,6 +803,25 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             onOpenSession = { sid -> workbenchOpen = false; vm.openSession(sid) },
             onCreateSession = { wsId -> workbenchOpen = false; vm.createSession(wsId) },
             onDismiss = { workbenchOpen = false },
+        )
+    }
+    if (workspaceMgmtOpen) {
+        com.dshandroid.app.ui.chat.WorkspaceMgmtSheet(
+            workspaces = state.workspaceMgmt,
+            sessions = state.sessions,
+            archivedIds = state.archivedIds,
+            pinnedIds = state.pinnedIds,
+            loading = state.workspaceMgmtLoading,
+            error = state.workspaceMgmtError,
+            feedback = state.workspaceMgmtFeedback,
+            busyId = state.workspaceMgmtBusyId,
+            onRefresh = { vm.loadWorkspaceMgmt() },
+            onRename = { id, title -> vm.renameWorkspaceMgmt(id, title) },
+            onRemove = { id -> vm.deleteWorkspaceMgmt(id, confirmed = true) },
+            onMoveWorkspaceTop = { id -> vm.moveWorkspaceToTop(id) },
+            onMoveSessionTop = { wsId, sid -> vm.moveSessionToTop(wsId, sid) },
+            onOpenSession = { sid -> workspaceMgmtOpen = false; vm.openSession(sid) },
+            onDismiss = { workspaceMgmtOpen = false },
         )
     }
     if (boardsOpen) {

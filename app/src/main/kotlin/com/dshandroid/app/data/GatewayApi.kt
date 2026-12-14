@@ -361,4 +361,44 @@ interface GatewayApi {
 
   /** B23: current plugins/state revision token (string or number), or null. */
   suspend fun pluginsRevision(): String?
+
+  // -- spec #20 ticket 14: workspace management ---------------------------------
+  // Live-verified shapes (gateway 8788, scratch workspaces): rename returns
+  // {workspace}, delete returns {deleted:true}, insertBefore returns the
+  // complete {workspaceIds} order, insertSessionBefore returns {workspace}.
+  // Omitted anchors append at the end. Writes are single-attempt, never
+  // auto-retried; callers confirm-then-refresh with read-back verification.
+
+  /** workspace.list rows with titles + accounted sessionIds, in host order. */
+  suspend fun workspaceMgmtList(): List<WorkspaceMgmtInfo>
+
+  /**
+   * workspace.rename; the returned row must match [workspaceId] and the
+   * trimmed [title] or this throws [GatewayException] (not-verified).
+   */
+  suspend fun renameWorkspace(workspaceId: String, title: String): WorkspaceMgmtInfo
+
+  /**
+   * workspace.delete — registration only (directory, files and conversation
+   * history stay). Throws [GatewayException] unless the host confirms
+   * {deleted:true}.
+   */
+  suspend fun deleteWorkspace(workspaceId: String)
+
+  /**
+   * workspace.insertBefore; null [beforeWorkspaceId] appends at the end.
+   * Returns the complete resulting host order.
+   */
+  suspend fun workspaceInsertBefore(workspaceId: String, beforeWorkspaceId: String? = null): List<String>
+
+  /**
+   * workspace.insertSessionBefore within one workspace; null
+   * [beforeSessionId] appends at the end of that workspace's manual order.
+   * Returns the updated workspace row.
+   */
+  suspend fun workspaceInsertSessionBefore(
+    workspaceId: String,
+    sessionId: String,
+    beforeSessionId: String? = null,
+  ): WorkspaceMgmtInfo
 }

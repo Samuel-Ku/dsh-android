@@ -986,6 +986,54 @@ class GatewayClient(
     return executeBytes(request, timeoutMs = timeoutMs, maxBytes = maxBytes)
   }
 
+  // -- spec #20 ticket 14: workspace management ---------------------------------
+  // Payloads/response shapes verified live against gateway 8788 (scratch
+  // workspaces). Every write is single-attempt (no retry here or in callers);
+  // rename/delete verify the host echo before returning success.
+
+  override suspend fun workspaceMgmtList(): List<WorkspaceMgmtInfo> =
+    parseWorkspaceMgmtList(rpc("workspace.list", JsonObject(emptyMap())))
+
+  override suspend fun renameWorkspace(workspaceId: String, title: String): WorkspaceMgmtInfo {
+    val value = rpc("workspace.rename", buildWorkspaceRenamePayload(workspaceId, title))
+    return parseRenamedWorkspace(value, workspaceId, title)
+      ?: throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the workspace rename (no matching workspace row returned).",
+      )
+  }
+
+  override suspend fun deleteWorkspace(workspaceId: String) {
+    val value = rpc("workspace.delete", buildWorkspaceDeletePayload(workspaceId))
+    if (!parseWorkspaceDeleteValue(value)) {
+      throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the workspace registration deletion.",
+      )
+    }
+  }
+
+  override suspend fun workspaceInsertBefore(workspaceId: String, beforeWorkspaceId: String?): List<String> {
+    val value = rpc("workspace.insertBefore", buildWorkspaceInsertBeforePayload(workspaceId, beforeWorkspaceId))
+    return parseWorkspaceOrderValue(value)
+  }
+
+  override suspend fun workspaceInsertSessionBefore(
+    workspaceId: String,
+    sessionId: String,
+    beforeSessionId: String?,
+  ): WorkspaceMgmtInfo {
+    val value = rpc(
+      "workspace.insertSessionBefore",
+      buildWorkspaceInsertSessionBeforePayload(workspaceId, sessionId, beforeSessionId),
+    )
+    return parseInsertedSessionWorkspace(value, workspaceId)
+      ?: throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the session reorder (no matching workspace row returned).",
+      )
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
