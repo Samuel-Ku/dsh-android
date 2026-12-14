@@ -1037,6 +1037,51 @@ class GatewayClient(
     return executeBytes(request, timeoutMs = timeoutMs, maxBytes = maxBytes)
   }
 
+  // -- spec #20 ticket 15: model settings (read-only) -------------------------
+
+  override suspend fun llmProviders(): List<LlmProvider> =
+    parseLlmProviders(rpc("llm.providers", JsonObject(emptyMap())))
+
+  override suspend fun settingsDescribe(): SettingsDescribe =
+    parseSettingsDescribe(rpc("settings.describe", JsonObject(emptyMap())))
+
+  /**
+   * credentials.describe presence probe. Only sanitized refs are sent and
+   * the reply is reduced to presence booleans by [parseCredentialsDescribe];
+   * no credential value is ever retained by this client.
+   */
+  override suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean> {
+    val clean = sanitizeCredentialRefs(refs)
+    if (clean.isEmpty()) return emptyMap()
+    return parseCredentialsDescribe(rpc("credentials.describe", credentialsDescribePayload(clean)))
+  }
+
+  // -- spec #20 ticket 13: composer @ resolution -------------------------------
+
+  override suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference> =
+    parseFileReferences(
+      rpc(
+        "fileReferences.list",
+        buildJsonObject {
+          put("sessionId", sessionId)
+          put("query", query)
+        },
+        timeoutMs = 12_000,
+      ),
+    )
+
+  override suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate> =
+    parseSessionCandidates(
+      rpc(
+        "sessionReferenceResolver.candidates",
+        buildJsonObject {
+          put("sessionId", sessionId)
+          put("query", query)
+        },
+        timeoutMs = 12_000,
+      ),
+    )
+
   // -- responses (approval / question) ---------------------------------------
 
   /**

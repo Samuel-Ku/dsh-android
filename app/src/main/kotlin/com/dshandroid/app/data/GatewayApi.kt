@@ -401,4 +401,34 @@ interface GatewayApi {
 
   /** #17: GET /diagnostics gateway summary; null when the body is unusable. */
   suspend fun gatewayDiagnostics(): GatewayDiagnostics?
+  // -- spec #20 ticket 15 ------------------------------------------------------
+
+  /** llm.providers RPC (read-only provider catalog for the model settings sheet). */
+  suspend fun llmProviders(): List<LlmProvider>
+
+  /** settings.describe RPC (namespaces with effective values + revisions). Read-only. */
+  suspend fun settingsDescribe(): SettingsDescribe
+
+  /**
+   * credentials.describe RPC for [refs]: ref -> presence only (configured
+   * flag). Credential values are never requested or returned here; empty or
+   * blank ref lists return an empty map without an RPC.
+   */
+  suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean>
+
+  // -- spec #20 ticket 13 -------------------------------------------------------
+
+  /**
+   * Host file-reference index for composer `@` (RPC `fileReferences.list`
+   * {sessionId, query}). Throws [GatewayException] on host failure; callers
+   * fall back to the /fs/list listing for this source only.
+   */
+  suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference>
+
+  /**
+   * Session mention candidates for composer `@` (RPC
+   * `sessionReferenceResolver.candidates` {sessionId, query}). Throws
+   * [GatewayException] on host failure; callers simply drop session rows.
+   */
+  suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate>
 }

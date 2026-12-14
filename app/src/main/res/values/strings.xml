@@ -47,6 +47,8 @@
     <string name="sheet_schedules">Host schedules</string>
     <string name="sheet_turn_changes">Turn changes</string>
     <string name="common_loading">Loading…</string>
+    <string name="sheet_models_providers">Models &amp; providers</string>
+    <string name="models_providers_btn">Models &amp; providers…</string>
     <string name="admin_relay_status">Relay status</string>
     <string name="admin_dsh_info">DSH host</string>
 </resources>

@@ -228,6 +228,15 @@ data class AppUiState(
     val pluginReadme: com.dshandroid.app.data.PluginReadme? = null,
     val pluginReadmeLoading: Boolean = false,
     val pluginReadmeError: String? = null,
+    // spec #20 ticket 15: read-only model settings snapshot
+    val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
+    val modelSettingsLoading: Boolean = false,
+    val modelSettingsError: String? = null,
+
+    // spec #20 ticket 13: host-backed @ resolution (composer)
+    val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
+    val atMentionQuery: String? = null,
+    val atMentionSessionId: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -2548,6 +2557,128 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- spec #20 ticket 15: model settings (read-only) ----------
+
+    /**
+     * Loads the read-only Models & providers snapshot: llm.providers +
+     * settings.describe in parallel, then a credentials.describe presence
+     * probe for the derived refs only. Credential values are never
+     * requested; presence booleans are joined into sanitized rows.
+     *
+     * Degradation: a failed primary read surfaces an error and keeps any
+     * previous snapshot; a failed presence probe degrades every row's
+     * credential state to unknown instead of failing the whole sheet.
+     * Read-only slice — no mutate/credentials.set/unset/discover calls.
+     */
+    fun loadModelSettings() {
+        val c = client ?: return
+        if (_state.value.modelSettingsLoading) return
+        _state.update { it.copy(modelSettingsLoading = true, modelSettingsError = null) }
+        viewModelScope.launch {
+            try {
+                val (providers, settings) = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val providersDeferred = async { c.llmProviders() }
+                        val settingsDeferred = async { c.settingsDescribe() }
+                        providersDeferred.await() to settingsDeferred.await()
+                    }
+                }
+                val refs = com.dshandroid.app.data.modelSettingsRefs(providers, settings)
+                val credentialsPresent: Map<String, Boolean>? = try {
+                    if (refs.isEmpty()) emptyMap()
+                    else withContext(Dispatchers.IO) { c.credentialsDescribe(refs) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // presence unknown; rows still render (per-row degrade)
+                }
+                val snapshot = com.dshandroid.app.data.buildModelSettingsSnapshot(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                _state.update { it.copy(modelSettings = snapshot, modelSettingsLoading = false) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(modelSettingsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        modelSettingsLoading = false,
+                        modelSettingsError = e.message ?: "Model settings unavailable",
+                    )
+                }
+            }
+        }
+    }
+
+    // ---------- spec #20 ticket 13: composer @ resolution ----------
+
+    private var atMentionJob: Job? = null
+
+    /** Host-failure-is-null wrapper: cancellation always propagates. */
+    private suspend fun <T> settledAtMention(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Host-backed `@` suggestions for [query] (ticket 13): both host RPCs run
+     * in parallel (web allSettled parity), debounced 250ms and cancelled on
+     * query change; each failed source falls back independently (files ->
+     * the /fs/list listing of the session cwd, sessions -> dropped). Silent
+     * by design: host errors never surface in the composer, and a stale
+     * (superseded) result is dropped instead of overwriting the newer query.
+     */
+    fun loadAtMentions(sessionId: String, query: String) {
+        val c = client ?: return
+        loadAtRefs(sessionId)
+        val st = _state.value
+        if (st.atMentionSessionId == sessionId && st.atMentionQuery == query) return
+        atMentionJob?.cancel()
+        _state.update { it.copy(atMentionSessionId = sessionId, atMentionQuery = query) }
+        atMentionJob = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(250)
+                val (hostFiles, hostSessions) = coroutineScope {
+                    val f = async { settledAtMention { c.fileReferences(sessionId, query) } }
+                    val s = async { settledAtMention { c.sessionCandidates(sessionId, query) } }
+                    f.await() to s.await()
+                }
+                var fsEntries = _state.value.atRefEntries
+                if (hostFiles == null && _state.value.atRefsSessionId != sessionId) {
+                    val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
+                    val fetched = settledAtMention { c.fsList(cwd) }
+                    if (fetched != null) {
+                        fsEntries = fetched.entries.filter { e -> !e.isDir }.take(60)
+                        _state.update { s ->
+                            if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                                s.copy(atRefEntries = fsEntries, atRefsSessionId = sessionId)
+                            } else s
+                        }
+                    }
+                }
+                val merged = com.dshandroid.app.data.mergeAtMentionSuggestions(
+                    hostFiles = hostFiles,
+                    hostSessions = hostSessions,
+                    fsEntries = fsEntries,
+                    query = query,
+                )
+                _state.update { s ->
+                    if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                        s.copy(atMentionSuggestions = merged)
+                    } else s
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer query (or the @ token closed): the
+                // newer call owns the state now, nothing to apply.
+            }
+        }
+    }
+
     /** #17: opens one market row's details (read-only); clears any stale README. */
     fun openPluginDetails(item: MarketItem) = openPluginDetails(item.name, item.version)
 
@@ -2603,6 +2734,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pluginDetails = null, pluginDetailsLoading = false, pluginDetailsError = null,
                 pluginReadme = null, pluginReadmeLoading = false, pluginReadmeError = null,
             )
+        }
+    }
+
+    /** Clears @ suggestions when the @ token closes (composer text moved on). */
+    fun clearAtMentions() {
+        atMentionJob?.cancel()
+        atMentionJob = null
+        _state.update {
+            it.copy(atMentionSuggestions = emptyList(), atMentionQuery = null, atMentionSessionId = null)
         }
     }
 
