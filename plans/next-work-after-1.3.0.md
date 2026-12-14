@@ -552,4 +552,10 @@ S9–S15 між собою паралельні лише в непересічн
   у facade і викликає контролера. Support/Chat читають клієнта через
   провайдери на `connection.client` (явні типи властивостей розривають цикл
   інференсу). Disconnect: reset усіх секцій через колбеки (семантика
-  колишнього `_state.value = AppUiState()`).
+  колишнього `_state.value = AppUiState()`). Smoke: cold start Default,
+  pull-to-refresh, manual update-check — PASS; switch Default→QA-E2EE
+  (stack-up піднято, relay phase online): reconcile+switchProfile
+  спрацювали (адреса перемкнулась), але temp gateway degraded
+  (attach-конфлікт із живим gateway) → «Unauthorized (showing cached)»;
+  назад на Default — живі сесії одразу. E2EE-leg не верифіковано наживо,
+  зафіксовано в PR текстом.
