@@ -1005,6 +1005,32 @@ class GatewayClient(
     return parseCredentialsDescribe(rpc("credentials.describe", credentialsDescribePayload(clean)))
   }
 
+  // -- spec #20 ticket 13: composer @ resolution -------------------------------
+
+  override suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference> =
+    parseFileReferences(
+      rpc(
+        "fileReferences.list",
+        buildJsonObject {
+          put("sessionId", sessionId)
+          put("query", query)
+        },
+        timeoutMs = 12_000,
+      ),
+    )
+
+  override suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate> =
+    parseSessionCandidates(
+      rpc(
+        "sessionReferenceResolver.candidates",
+        buildJsonObject {
+          put("sessionId", sessionId)
+          put("query", query)
+        },
+        timeoutMs = 12_000,
+      ),
+    )
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
