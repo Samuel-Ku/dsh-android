@@ -566,7 +566,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             onDismissRequest = { disconnectConfirm = false },
             title = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.settings_title)) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                     val p = state.notifyPrefs
                     PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_approvals), p.approvals) { vm.setNotifyPrefs(p.copy(approvals = it)) }
                     PrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_questions), p.questions) { vm.setNotifyPrefs(p.copy(questions = it)) }
