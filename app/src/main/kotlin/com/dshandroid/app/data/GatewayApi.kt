@@ -362,6 +362,59 @@ interface GatewayApi {
   /** B23: current plugins/state revision token (string or number), or null. */
   suspend fun pluginsRevision(): String?
 
+  // -- spec #20 ticket 15 ------------------------------------------------------
+
+  /** llm.providers RPC (read-only provider catalog for the model settings sheet). */
+  suspend fun llmProviders(): List<LlmProvider>
+
+  /** settings.describe RPC (namespaces with effective values + revisions). Read-only. */
+  suspend fun settingsDescribe(): SettingsDescribe
+
+  /**
+   * credentials.describe RPC for [refs]: ref -> presence only (configured
+   * flag). Credential values are never requested or returned here; empty or
+   * blank ref lists return an empty map without an RPC.
+   */
+  suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean>
+
+  // -- spec #20 ticket 18 -----------------------------------------------------
+
+  /**
+   * GET /handoff cross-device continue pointer, or null when none is stored
+   * (the gateway already returns null for pointers older than 7 days).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun handoff(): HandoffPointer?
+
+  /**
+   * PUT /handoff {sessionId,title,device,clientId} — write the continue
+   * pointer when *leaving* a session (reference semantics, not on open).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun putHandoff(sessionId: String, title: String, device: String, clientId: String)
+
+  /**
+   * POST /api/dsh-context/detail {sessionId} -> {rev, head, events}, or null
+   * when the host shape is unusable. HTTP failures throw [GatewayException].
+   */
+  suspend fun contextDetail(sessionId: String): ContextDetail?
+
+  // -- spec #20 ticket 13 -------------------------------------------------------
+
+  /**
+   * Host file-reference index for composer `@` (RPC `fileReferences.list`
+   * {sessionId, query}). Throws [GatewayException] on host failure; callers
+   * fall back to the /fs/list listing for this source only.
+   */
+  suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference>
+
+  /**
+   * Session mention candidates for composer `@` (RPC
+   * `sessionReferenceResolver.candidates` {sessionId, query}). Throws
+   * [GatewayException] on host failure; callers simply drop session rows.
+   */
+  suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate>
+
   // -- spec #20 ticket 14: workspace management ---------------------------------
   // Live-verified shapes (gateway 8788, scratch workspaces): rename returns
   // {workspace}, delete returns {deleted:true}, insertBefore returns the

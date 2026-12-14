@@ -228,6 +228,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var feedbackOpen by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var preflightOpen by remember { mutableStateOf(false) }
+    var modelSettingsOpen by remember { mutableStateOf(false) }
     val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val drawerScope = rememberCoroutineScope()
     val attentionCount = remember(state.pendingApprovals, state.pendingQuestions) {
@@ -266,7 +267,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             pendingCounts = pendingBySession,
         )
     }
-    LaunchedEffect(Unit) { vm.refreshWorkspaces() }
+    LaunchedEffect(Unit) { vm.refreshWorkspaces(); vm.loadHandoffContinue() }
     LaunchedEffect(query) { vm.searchHost(query) }
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -400,6 +401,31 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             }
             if (state.sessionsError != null) {
                 Text(state.sessionsError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            // spec #20 ticket 18: handoff continue card (foreign-device pointer only, VM-filtered)
+            state.handoffContinue?.let { pointer ->
+                val title = pointer.title.ifBlank {
+                    state.sessions.firstOrNull { it.sessionId == pointer.sessionId }?.title.orEmpty()
+                }.ifBlank { "Untitled session" }
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clickable { vm.openSession(pointer.sessionId) },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_continue, title),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                        )
+                        if (pointer.device.isNotBlank()) {
+                            Text(
+                                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_opened_on, pointer.device),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
             if (state.sessions.isNotEmpty()) {
                 OutlinedTextField(
@@ -586,6 +612,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
                     TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadModelSettings(); modelSettingsOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.models_providers_btn)) }
                     Text(
                         androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
@@ -913,6 +940,15 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             error = state.preflightError,
             onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
             onDismiss = { preflightOpen = false; vm.clearPreflight() },
+        )
+    }
+    if (modelSettingsOpen) {
+        com.dshandroid.app.ui.chat.ModelSettingsSheet(
+            snapshot = state.modelSettings,
+            loading = state.modelSettingsLoading,
+            error = state.modelSettingsError,
+            onRefresh = { vm.loadModelSettings() },
+            onDismiss = { modelSettingsOpen = false },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }

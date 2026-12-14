@@ -101,6 +101,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var queueOpen by remember { mutableStateOf(false) }
     var noteOpen by remember { mutableStateOf(false) }
     var costOpen by remember { mutableStateOf(false) }
+    var contextOpen by remember { mutableStateOf(false) }
     var boardsOpen by remember { mutableStateOf(false) }
     var boardsWorkspaceId by remember(sessionId) { mutableStateOf<String?>(null) }
     var navAttentionOpen by remember { mutableStateOf(false) }
@@ -175,6 +176,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Prompt queue") }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
                             DropdownMenuItem(text = { Text("Session note") }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
                             DropdownMenuItem(text = { Text("Session cost") }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
+                            DropdownMenuItem(text = { Text("Context details") }, onClick = { menuOpen = false; vm.loadContextDetail(sessionId); contextOpen = true })
                             DropdownMenuItem(text = { Text(if (state.exportLoading) "Exporting…" else "Export session (.zip)") }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
                             DropdownMenuItem(text = { Text("Task board & teams") }, onClick = {
                                 menuOpen = false
@@ -268,6 +270,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 goalText = goalText, goalPhase = goalPhase, todos = uiTodos,
                 planTitle = planTitle, planSteps = planSteps, contextPressure = ctxPressure,
                 onOpenPlan = { planOpen = true },
+                onOpenContext = { vm.loadContextDetail(sessionId); contextOpen = true },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 onGoalAction = { action -> vm.goalAction(action) },
             )
@@ -285,17 +288,26 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             val atToken = remember(composerText) {
                 Regex("(?:^|\\s)@([^\\s@]*)$").find(composerText)?.groupValues?.get(1)
             }
-            LaunchedEffect(atToken) { if (atToken != null) vm.loadAtRefs(sessionId) }
+            LaunchedEffect(atToken) {
+                if (atToken != null) vm.loadAtMentions(sessionId, atToken) else vm.clearAtMentions()
+            }
             if (atToken != null) {
-                val matches = state.atRefEntries.filter {
-                    it.name.contains(atToken, ignoreCase = true) || it.path.contains(atToken, ignoreCase = true)
-                }.take(5)
+                val matches = state.atMentionSuggestions
                 if (matches.isNotEmpty()) {
                     Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        matches.forEach { entry ->
+                        matches.forEach { suggestion ->
                             TextButton(onClick = {
-                                composerText = composerText.substringBeforeLast("@") + "@" + entry.path + " "
-                            }) { Text("@" + entry.name, maxLines = 1) }
+                                composerText = composerText.substringBeforeLast("@") + suggestion.insertText + " "
+                            }) {
+                                Text(suggestion.label, maxLines = 1)
+                                if (suggestion.detail.isNotBlank()) {
+                                    Text(
+                                        "  " + suggestion.detail,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -763,6 +775,16 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             error = state.costError,
             onRefresh = { vm.loadSessionCost(sessionId) },
             onDismiss = { costOpen = false },
+        )
+    }
+    if (contextOpen) {
+        ContextDetailSheet(
+            detail = state.contextDetail,
+            loading = state.contextDetailLoading,
+            error = state.contextDetailError,
+            stale = state.contextDetailStale,
+            onRefresh = { vm.loadContextDetail(sessionId) },
+            onDismiss = { contextOpen = false; vm.clearContextDetail() },
         )
     }
     if (boardsOpen) {

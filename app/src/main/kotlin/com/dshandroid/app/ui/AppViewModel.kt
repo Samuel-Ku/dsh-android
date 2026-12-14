@@ -14,8 +14,15 @@ import com.dshandroid.app.data.cache.ApprovalRecord
 import com.dshandroid.app.data.cache.SessionCache
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
+import com.dshandroid.app.data.ContextDetail
+import com.dshandroid.app.data.ContextDetailAction
+import com.dshandroid.app.data.HandoffPointer
+import com.dshandroid.app.data.contextDetailAction
+import com.dshandroid.app.data.contextTimelineDetailRev
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
+import com.dshandroid.app.data.handoffDeviceLabel
+import com.dshandroid.app.data.shouldShowHandoffContinue
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.SessionSummary
@@ -201,6 +208,22 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 15: read-only model settings snapshot
+    val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
+    val modelSettingsLoading: Boolean = false,
+    val modelSettingsError: String? = null,
+
+    // spec #20 ticket 18: handoff continue pointer + context detail sheet
+    val handoffContinue: HandoffPointer? = null,
+    val contextDetail: ContextDetail? = null,
+    val contextDetailSessionId: String? = null,
+    val contextDetailLoading: Boolean = false,
+    val contextDetailError: String? = null,
+    val contextDetailStale: Boolean = false,
+    // spec #20 ticket 13: host-backed @ resolution (composer)
+    val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
+    val atMentionQuery: String? = null,
+    val atMentionSessionId: String? = null,
     // spec #20 ticket 14: workspace management (host rows incl. titles/order)
     val workspaceMgmt: List<com.dshandroid.app.data.WorkspaceMgmtInfo> = emptyList(),
     val workspaceMgmtLoading: Boolean = false,
@@ -616,6 +639,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeSession() {
+        // spec #20 ticket 18: leaving a session writes the handoff pointer
+        // (reference semantics — PUT on leave, not on open). Silent best-effort.
+        val leavingId = _state.value.currentSessionId
+        val leavingTitle = _state.value.currentTitle.ifBlank {
+            _state.value.sessions.firstOrNull { it.sessionId == leavingId }?.title.orEmpty()
+        }
+        if (!leavingId.isNullOrBlank()) putHandoffOnLeave(leavingId, leavingTitle)
         _state.update { it.copy(currentSessionId = null, events = emptyList(), liveReasoning = emptyList()) }
     }
 
@@ -2367,6 +2397,241 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sessionNotesStore.save(sessionId, text)
             val note = sessionNotesStore.load(sessionId)
             _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
+        }
+    }
+
+    // ---------- spec #20 ticket 15: model settings (read-only) ----------
+
+    /**
+     * Loads the read-only Models & providers snapshot: llm.providers +
+     * settings.describe in parallel, then a credentials.describe presence
+     * probe for the derived refs only. Credential values are never
+     * requested; presence booleans are joined into sanitized rows.
+     *
+     * Degradation: a failed primary read surfaces an error and keeps any
+     * previous snapshot; a failed presence probe degrades every row's
+     * credential state to unknown instead of failing the whole sheet.
+     * Read-only slice — no mutate/credentials.set/unset/discover calls.
+     */
+    fun loadModelSettings() {
+        val c = client ?: return
+        if (_state.value.modelSettingsLoading) return
+        _state.update { it.copy(modelSettingsLoading = true, modelSettingsError = null) }
+        viewModelScope.launch {
+            try {
+                val (providers, settings) = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val providersDeferred = async { c.llmProviders() }
+                        val settingsDeferred = async { c.settingsDescribe() }
+                        providersDeferred.await() to settingsDeferred.await()
+                    }
+                }
+                val refs = com.dshandroid.app.data.modelSettingsRefs(providers, settings)
+                val credentialsPresent: Map<String, Boolean>? = try {
+                    if (refs.isEmpty()) emptyMap()
+                    else withContext(Dispatchers.IO) { c.credentialsDescribe(refs) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // presence unknown; rows still render (per-row degrade)
+                }
+                val snapshot = com.dshandroid.app.data.buildModelSettingsSnapshot(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                _state.update { it.copy(modelSettings = snapshot, modelSettingsLoading = false) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(modelSettingsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        modelSettingsLoading = false,
+                        modelSettingsError = e.message ?: "Model settings unavailable",
+                    )
+                }
+            }
+        }
+    }
+
+    // ---------- spec #20 ticket 18: handoff + context detail ----------
+
+    private fun handoffDevice(): String = handoffDeviceLabel(android.os.Build.MODEL)
+
+    /** GET /handoff on sessions home; the pointer is shown only when fresh and from another device. Silent everywhere. */
+    fun loadHandoffContinue() {
+        val c = client ?: return
+        viewModelScope.launch {
+            try {
+                val pointer = withContext(Dispatchers.IO) { c.handoff() }
+                val show = shouldShowHandoffContinue(pointer, handoffDevice(), System.currentTimeMillis())
+                _state.update { it.copy(handoffContinue = if (show) pointer else null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(handoffContinue = null) }
+            }
+        }
+    }
+
+    /** PUT /handoff when leaving a session (closeSession hook). Silent best-effort. */
+    private fun putHandoffOnLeave(sessionId: String, title: String) {
+        val c = client ?: return
+        val device = handoffDevice()
+        val clientId = _state.value.config?.clientId.orEmpty()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.putHandoff(sessionId, title, device, clientId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort pointer: failures are silent by design.
+            }
+        }
+    }
+
+    /**
+     * POST /api/dsh-context/detail for the sheet, with revision compatibility
+     * against the projection head: mismatch refetches exactly once, a still-
+     * mismatched detail lands with [AppUiState.contextDetailStale] set.
+     */
+    fun loadContextDetail(sessionId: String) {
+        val c = client ?: return
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = sessionId,
+                contextDetailLoading = true, contextDetailError = null, contextDetailStale = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val first = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                if (first == null) {
+                    _state.update { s ->
+                        if (s.contextDetailSessionId == sessionId) s.copy(
+                            contextDetailLoading = false,
+                            contextDetailError = "Context detail unavailable for this session.",
+                        ) else s
+                    }
+                    return@launch
+                }
+                var detail = first
+                var stale = false
+                val firstAction = contextDetailAction(
+                    _state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
+                )
+                if (firstAction == ContextDetailAction.REFETCH_ONCE) {
+                    val second = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                    if (second == null) {
+                        stale = true
+                    } else {
+                        detail = second
+                        stale = contextDetailAction(
+                            _state.value.projections.contextTimelineDetailRev(), second.rev, alreadyRefetched = true,
+                        ) == ContextDetailAction.ACCEPT_STALE
+                    }
+                }
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetail = detail, contextDetailStale = stale, contextDetailLoading = false,
+                    ) else s
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetailLoading = false,
+                        contextDetailError = e.message ?: "Context detail unavailable",
+                    ) else s
+                }
+            }
+        }
+    }
+
+    // ---------- spec #20 ticket 13: composer @ resolution ----------
+
+    private var atMentionJob: Job? = null
+
+    /** Host-failure-is-null wrapper: cancellation always propagates. */
+    private suspend fun <T> settledAtMention(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Host-backed `@` suggestions for [query] (ticket 13): both host RPCs run
+     * in parallel (web allSettled parity), debounced 250ms and cancelled on
+     * query change; each failed source falls back independently (files ->
+     * the /fs/list listing of the session cwd, sessions -> dropped). Silent
+     * by design: host errors never surface in the composer, and a stale
+     * (superseded) result is dropped instead of overwriting the newer query.
+     */
+    fun loadAtMentions(sessionId: String, query: String) {
+        val c = client ?: return
+        loadAtRefs(sessionId)
+        val st = _state.value
+        if (st.atMentionSessionId == sessionId && st.atMentionQuery == query) return
+        atMentionJob?.cancel()
+        _state.update { it.copy(atMentionSessionId = sessionId, atMentionQuery = query) }
+        atMentionJob = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(250)
+                val (hostFiles, hostSessions) = coroutineScope {
+                    val f = async { settledAtMention { c.fileReferences(sessionId, query) } }
+                    val s = async { settledAtMention { c.sessionCandidates(sessionId, query) } }
+                    f.await() to s.await()
+                }
+                var fsEntries = _state.value.atRefEntries
+                if (hostFiles == null && _state.value.atRefsSessionId != sessionId) {
+                    val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
+                    val fetched = settledAtMention { c.fsList(cwd) }
+                    if (fetched != null) {
+                        fsEntries = fetched.entries.filter { e -> !e.isDir }.take(60)
+                        _state.update { s ->
+                            if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                                s.copy(atRefEntries = fsEntries, atRefsSessionId = sessionId)
+                            } else s
+                        }
+                    }
+                }
+                val merged = com.dshandroid.app.data.mergeAtMentionSuggestions(
+                    hostFiles = hostFiles,
+                    hostSessions = hostSessions,
+                    fsEntries = fsEntries,
+                    query = query,
+                )
+                _state.update { s ->
+                    if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                        s.copy(atMentionSuggestions = merged)
+                    } else s
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer query (or the @ token closed): the
+                // newer call owns the state now, nothing to apply.
+            }
+        }
+    }
+
+    fun clearContextDetail() {
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = null, contextDetailLoading = false,
+                contextDetailError = null, contextDetailStale = false,
+            )
+        }
+    }
+
+    /** Clears @ suggestions when the @ token closes (composer text moved on). */
+    fun clearAtMentions() {
+        atMentionJob?.cancel()
+        atMentionJob = null
+        _state.update {
+            it.copy(atMentionSuggestions = emptyList(), atMentionQuery = null, atMentionSessionId = null)
         }
     }
 
