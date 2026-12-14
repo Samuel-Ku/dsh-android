@@ -40,6 +40,12 @@
     <string name="chat_menu_skills">Скіли</string>
     <string name="chat_menu_schedules">Розклади</string>
     <string name="composer_hint">Написати DSH…  (/ — команди)</string>
+    <string name="read_aloud_action">Читати вголос</string>
+    <string name="read_aloud_stop">Зупинити читання вголос</string>
+    <string name="read_aloud_unavailable">Перетворення тексту на мовлення недоступне на цьому пристрої.</string>
+    <string name="read_aloud_no_voice">Не встановлено голос для читання вголос.</string>
+    <string name="read_aloud_empty">Немає тексту для читання вголос.</string>
+    <string name="read_aloud_failed">Не вдалося прочитати вголос.</string>
 
     <string name="sheet_diagnostics">Діагностика</string>
     <string name="sheet_gateways">Шлюзи</string>
