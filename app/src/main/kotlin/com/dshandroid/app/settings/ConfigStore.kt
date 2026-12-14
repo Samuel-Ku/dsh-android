@@ -1,23 +1,76 @@
 package com.dshandroid.app.settings
 
 import android.content.Context
+import com.dshandroid.app.data.security.TokenVault
+import com.dshandroid.app.data.security.VaultStatus
+import java.io.File
 import java.util.UUID
 
 /** Persists the gateway connection config (base URL + token + stable client id).
- *  Plain MODE_PRIVATE prefs for MVP; token-at-rest encryption is a follow-up
- *  (see docs/DESKTOP-PARITY.md / roadmap). */
-class ConfigStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("dsh_android_config", Context.MODE_PRIVATE)
+ *  Token and inbox key are encrypted at rest via [TokenVault] (`enc:v1:`
+ *  values) when a Keystore cipher is available; legacy plain values migrate
+ *  on first load with a one-release plain backup file kept alongside. */
+class ConfigStore(
+    context: Context,
+    private val vault: TokenVault = TokenVault.production(),
+) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("dsh_android_config", Context.MODE_PRIVATE)
+    private val backupFile: File get() = File(appContext.filesDir, "config.plain-backup")
 
     data class Config(val baseUrl: String, val token: String, val clientId: String)
 
     fun load(): Config? {
         val base = prefs.getString(KEY_BASE, null)?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
-        val token = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+        val storedToken = prefs.getString(KEY_TOKEN, null).orEmpty()
+        val token = vault.decryptField(storedToken)?.takeIf { it.isNotBlank() } ?: return null
+        if (storedToken.isNotBlank() && !vault.isEncrypted(storedToken)) migratePlainSecrets()
         val clientId = prefs.getString(KEY_CLIENT_ID, null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString(KEY_CLIENT_ID, it).apply()
         }
         return Config(baseUrl = base, token = token, clientId = clientId)
+    }
+
+    /** Current at-rest state of the stored token (never triggers migration). */
+    fun vaultStatus(): VaultStatus {
+        val stored = prefs.getString(KEY_TOKEN, null).orEmpty()
+        if (!vault.isEncrypted(stored)) return VaultStatus.PLAIN_FALLBACK
+        if (vault.decryptField(stored) == null) return VaultStatus.UNDECRYPTABLE
+        return if (backupFile.exists()) VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP else VaultStatus.KEYSTORE
+    }
+
+    /**
+     * One-shot plain -> encrypted migration for token + inbox key: verify a
+     * round-trip first, keep a plain backup file, then overwrite with
+     * encrypted values (synchronous commit). Any failure leaves plain values
+     * untouched. ProfilesStore migrates independently on its own first load;
+     * each store verifies before erasing its own plain copy, so neither
+     * depends on the other having migrated first.
+     */
+    private fun migratePlainSecrets() {
+        if (!vault.available) return
+        val plainToken = prefs.getString(KEY_TOKEN, null)
+            ?.takeIf { it.isNotBlank() && !vault.isEncrypted(it) }
+        val plainInbox = prefs.getString(KEY_INBOX_KEY, null)
+            ?.takeIf { it.isNotBlank() && !vault.isEncrypted(it) }
+        if (plainToken == null && plainInbox == null) return
+        val plains = listOfNotNull(plainToken, plainInbox)
+        if (!plains.all { vault.verifyRoundTrip(it) }) return
+        try {
+            if (!backupFile.exists()) {
+                backupFile.writeText(buildString {
+                    plainToken?.let { append("token=").append(it).append('\n') }
+                    plainInbox?.let { append("inboxKey=").append(it).append('\n') }
+                })
+            }
+            val edit = prefs.edit()
+            plainToken?.let { edit.putString(KEY_TOKEN, vault.encryptField(it)) }
+            plainInbox?.let { edit.putString(KEY_INBOX_KEY, vault.encryptField(it)) }
+            edit.putBoolean(KEY_VAULT_MIGRATED, true)
+            edit.commit()
+        } catch (_: Exception) {
+            // Best-effort: plain values remain readable either way.
+        }
     }
 
     fun clientId(): String =
@@ -28,16 +81,24 @@ class ConfigStore(context: Context) {
     fun save(baseUrl: String, token: String) {
         prefs.edit()
             .putString(KEY_BASE, baseUrl.trim().trimEnd('/'))
-            .putString(KEY_TOKEN, token.trim())
+            .putString(KEY_TOKEN, vault.encryptField(token.trim()))
             .putString(KEY_CLIENT_ID, clientId())
             .apply()
     }
 
     /** Stable per-install file-inbox device key (32 hex chars), persisted. */
-    fun inboxKey(): String =
-        prefs.getString(KEY_INBOX_KEY, null) ?: UUID.randomUUID().toString().replace("-", "").also {
-            prefs.edit().putString(KEY_INBOX_KEY, it).apply()
+    fun inboxKey(): String {
+        val stored = prefs.getString(KEY_INBOX_KEY, null)
+        if (stored != null) {
+            vault.decryptField(stored)?.let { if (it.isNotBlank()) {
+                if (!vault.isEncrypted(stored)) migratePlainSecrets()
+                return it
+            } }
         }
+        return UUID.randomUUID().toString().replace("-", "").also {
+            prefs.edit().putString(KEY_INBOX_KEY, vault.encryptField(it)).apply()
+        }
+    }
 
     /** Theme seed index (0 = default scheme). Applied on app restart. */
     var themeSeed: Int
@@ -57,7 +118,8 @@ class ConfigStore(context: Context) {
         set(value) { prefs.edit().putStringSet(KEY_VOTED_ANNOUNCEMENTS, value).apply() }
 
     fun clear() {
-        prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).apply()
+        prefs.edit().remove(KEY_BASE).remove(KEY_TOKEN).remove(KEY_VAULT_MIGRATED).apply()
+        runCatching { backupFile.delete() }
     }
 
     private companion object {
@@ -69,5 +131,6 @@ class ConfigStore(context: Context) {
         const val KEY_THEME_SEED = "theme_seed"
         const val KEY_SEEN_ANNOUNCEMENTS = "seen_announcements"
         const val KEY_VOTED_ANNOUNCEMENTS = "voted_announcements"
+        const val KEY_VAULT_MIGRATED = "vault_migrated"
     }
 }

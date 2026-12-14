@@ -5,6 +5,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.dshandroid.app.data.security.TokenVault
+import com.dshandroid.app.data.security.VaultStatus
 import java.io.File
 
 /**
@@ -15,27 +17,42 @@ import java.io.File
  * atomic tmp+rename, IO failures swallowed on writes; loads degrade to
  * null/empty on missing/corrupt storage or malformed entries.
  */
-class RelayStore(private val dir: File) {
+class RelayStore(
+  private val dir: File,
+  private val vault: TokenVault = TokenVault.production(),
+) {
   private val lock = Any()
   private val json = Json { ignoreUnknownKeys = true }
   private val file: File get() = File(dir, "relays.json")
+  private val backupFile: File get() = File(dir, file.name + ".plain-backup")
+  private var migrating = false
 
   /** Stored config for [profileId], or null when absent/malformed. */
   fun load(profileId: String): RelayConfig? = synchronized(lock) {
     readAll()[profileId]
   }
 
-  /** Stores (replacing) the config for [profileId]. */
-  fun save(profileId: String, cfg: RelayConfig) {
-    synchronized(lock) {
-      try {
-        val next = readAll().toMutableMap()
-        next[profileId] = cfg
-        writeAll(next)
-      } catch (_: Exception) {
-        // Swallowed.
-      }
+  /** Stores (replacing) the config for [profileId]. @return true when written. */
+  fun save(profileId: String, cfg: RelayConfig): Boolean = synchronized(lock) {
+    try {
+      val next = readAll().toMutableMap()
+      next[profileId] = cfg
+      writeAll(next)
+      true
+    } catch (_: Exception) {
+      false
     }
+  }
+
+  /** Current at-rest state for diagnostics (never triggers migration). */
+  fun vaultStatus(): VaultStatus = synchronized(lock) {
+    val raw = readRaw().values
+    val secrets = raw.flatMap { listOf(it.routeToken) + listOfNotNull(it.deviceSecret) }
+    if (secrets.none { vault.isEncrypted(it) }) return@synchronized VaultStatus.PLAIN_FALLBACK
+    if (secrets.any { vault.isEncrypted(it) && vault.decryptField(it) == null }) {
+      return@synchronized VaultStatus.UNDECRYPTABLE
+    }
+    if (backupFile.exists()) VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP else VaultStatus.KEYSTORE
   }
 
   /** Removes the config for [profileId]. */
@@ -53,7 +70,8 @@ class RelayStore(private val dir: File) {
   /** All stored configs by profile id (malformed entries skipped). */
   fun all(): Map<String, RelayConfig> = synchronized(lock) { readAll() }
 
-  private fun readAll(): Map<String, RelayConfig> {
+  /** Raw parse: secrets exactly as stored (plain or `enc:v1:`). */
+  private fun readRaw(): Map<String, RelayConfig> {
     val f = file
     if (!f.isFile) return emptyMap()
     return try {
@@ -65,6 +83,33 @@ class RelayStore(private val dir: File) {
       out
     } catch (_: Exception) {
       emptyMap()
+    }
+  }
+
+  private fun readAll(): Map<String, RelayConfig> {
+    val raw = readRaw()
+    val secrets = raw.values.flatMap { listOf(it.routeToken) + listOfNotNull(it.deviceSecret) }
+    if (!migrating && vault.available &&
+      secrets.any { it.isNotBlank() && !vault.isEncrypted(it) }
+    ) {
+      migrating = true
+      try {
+        val plains = secrets.filter { it.isNotBlank() }
+        if (plains.all { vault.verifyRoundTrip(it) }) {
+          if (!backupFile.exists() && file.isFile) file.copyTo(backupFile, overwrite = false)
+          writeAll(raw)
+        }
+      } catch (_: Exception) {
+        // Best-effort: plain file remains readable either way.
+      } finally {
+        migrating = false
+      }
+    }
+    return raw.mapValues { (_, cfg) ->
+      cfg.copy(
+        routeToken = vault.decryptField(cfg.routeToken) ?: "",
+        deviceSecret = cfg.deviceSecret?.let { vault.decryptField(it) ?: "" }?.takeIf { it.isNotBlank() },
+      )
     }
   }
 
@@ -89,11 +134,11 @@ class RelayStore(private val dir: File) {
       for ((profileId, cfg) in map) {
         put(profileId, buildJsonObject {
           put("relayUrl", cfg.relayUrl)
-          put("routeToken", cfg.routeToken)
+          put("routeToken", vault.encryptField(cfg.routeToken))
           put("certBase64", cfg.certBase64)
           put("fingerprint", cfg.fingerprint)
           put("encrypted", cfg.encrypted)
-          cfg.deviceSecret?.let { put("deviceSecret", it) }
+          cfg.deviceSecret?.let { put("deviceSecret", vault.encryptField(it)) }
           cfg.deviceId?.let { put("deviceId", it) }
         })
       }

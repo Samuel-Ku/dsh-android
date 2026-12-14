@@ -639,6 +639,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             com.dshandroid.app.ui.chat.DiagRow("Events host", h?.hostConnected?.toString() ?: "?", h?.hostConnected),
             com.dshandroid.app.ui.chat.DiagRow("Operations receipts", h?.operationsSupported?.toString() ?: "?", h?.operationsSupported),
             com.dshandroid.app.ui.chat.DiagRow("Auth probe", p?.authOk?.toString() ?: "?", p?.authOk),
+            com.dshandroid.app.ui.chat.DiagRow(
+                "Token storage",
+                state.tokenStorageText ?: "?",
+                state.tokenStorageText?.startsWith("Keystore"),
+            ),
             com.dshandroid.app.ui.chat.DiagRow("Latency", if (p == null || p.latencyMs < 0) "?" else "${p.latencyMs} ms", p?.reachable),
             com.dshandroid.app.ui.chat.DiagRow("Realtime", if (state.realtimeConnected) "connected" else "disconnected", state.realtimeConnected),
             com.dshandroid.app.ui.chat.DiagRow("Last frame", state.realtimeLastFrameAt?.let { "${(System.currentTimeMillis() - it) / 1000}s ago" } ?: "never", null),

@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.dshandroid.app.data.security.TokenVault
+import com.dshandroid.app.data.security.VaultStatus
 import java.io.File
 
 /** One saved gateway connection (URL + credentials + stable client id). */
@@ -29,25 +31,41 @@ data class GatewayProfile(
  * [save] likewise preserves the current active id when it still exists in
  * the new list, otherwise falls back to the first entry.
  *
- * Note: tokens live in this private-store file as-is for v1 (same posture as
- * the rest of the cache layer; Keystore-backed encryption is a follow-up).
+ * Tokens are encrypted at rest via [TokenVault] (`enc:v1:` values) when a
+ * Keystore cipher is available; legacy plain values transparently migrate
+ * on first read with a one-release plain backup file kept alongside.
  */
-class ProfilesStore(private val dir: File) {
+class ProfilesStore(
+  private val dir: File,
+  private val vault: TokenVault = TokenVault.production(),
+) {
   private val lock = Any()
   private val json = Json { ignoreUnknownKeys = true }
   private val file: File get() = File(dir, "profiles.json")
+  private val backupFile: File get() = File(dir, file.name + ".plain-backup")
+  private var migrating = false
 
   fun load(): List<GatewayProfile> = synchronized(lock) { readAll().second }
 
-  fun save(profiles: List<GatewayProfile>) {
-    synchronized(lock) {
-      try {
-        val (storedActive, _) = readAll()
-        writeAll(resolveActive(storedActive, profiles), profiles)
-      } catch (_: Exception) {
-        // Swallowed.
-      }
+  /** @return true when the new list was written. */
+  fun save(profiles: List<GatewayProfile>): Boolean = synchronized(lock) {
+    try {
+      val (storedActive, _) = readAll()
+      writeAll(resolveActive(storedActive, profiles), profiles)
+      true
+    } catch (_: Exception) {
+      false
     }
+  }
+
+  /** Current at-rest state for diagnostics (never triggers migration). */
+  fun vaultStatus(): VaultStatus = synchronized(lock) {
+    val rawTokens = readRaw().second.map { it.token }
+    if (rawTokens.none { vault.isEncrypted(it) }) return@synchronized VaultStatus.PLAIN_FALLBACK
+    if (rawTokens.any { vault.isEncrypted(it) && vault.decryptField(it) == null }) {
+      return@synchronized VaultStatus.UNDECRYPTABLE
+    }
+    if (backupFile.exists()) VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP else VaultStatus.KEYSTORE
   }
 
   /** Inserts or replaces (by id, position preserved); returns the new list. */
@@ -106,7 +124,8 @@ class ProfilesStore(private val dir: File) {
   private fun resolveActive(stored: String?, profiles: List<GatewayProfile>): String? =
     stored?.takeIf { id -> profiles.any { it.id == id } } ?: profiles.firstOrNull()?.id
 
-  private fun readAll(): Pair<String?, List<GatewayProfile>> {
+  /** Raw parse: tokens exactly as stored (plain or `enc:v1:`). */
+  private fun readRaw(): Pair<String?, List<GatewayProfile>> {
     val f = file
     if (!f.isFile) return null to emptyList()
     return try {
@@ -134,6 +153,31 @@ class ProfilesStore(private val dir: File) {
     }
   }
 
+  private fun readAll(): Pair<String?, List<GatewayProfile>> {
+    val (active, rawProfiles) = readRaw()
+    // Migrate legacy plain tokens once a cipher is available: verify a
+    // round-trip, keep a plain backup file, then rewrite encrypted.
+    // Any failure aborts migration and leaves the plain file untouched.
+    if (!migrating && vault.available &&
+      rawProfiles.any { it.token.isNotBlank() && !vault.isEncrypted(it.token) }
+    ) {
+      migrating = true
+      try {
+        val plains = rawProfiles.filter { it.token.isNotBlank() }
+        if (plains.all { vault.verifyRoundTrip(it.token) }) {
+          if (!backupFile.exists()) file.copyTo(backupFile, overwrite = false)
+          writeAll(active, rawProfiles)
+        }
+      } catch (_: Exception) {
+        // Best-effort: plain file remains readable either way.
+      } finally {
+        migrating = false
+      }
+    }
+    val profiles = rawProfiles.map { it.copy(token = vault.decryptField(it.token) ?: "") }
+    return active to profiles
+  }
+
   private fun writeAll(activeId: String?, profiles: List<GatewayProfile>) {
     dir.mkdirs()
     val content = buildJsonObject {
@@ -144,7 +188,7 @@ class ProfilesStore(private val dir: File) {
             put("id", p.id)
             put("name", p.name)
             put("baseUrl", p.baseUrl)
-            put("token", p.token)
+            put("token", vault.encryptField(p.token))
             put("clientId", p.clientId)
           })
         }

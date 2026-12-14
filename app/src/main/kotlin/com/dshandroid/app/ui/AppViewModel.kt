@@ -24,6 +24,7 @@ import com.dshandroid.app.data.recentKindSummary
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
 import com.dshandroid.app.data.handoffDeviceLabel
+import com.dshandroid.app.data.security.VaultStatus
 import com.dshandroid.app.data.shouldShowHandoffContinue
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
@@ -210,6 +211,7 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    val tokenStorageText: String? = null,
     // spec #20 ticket 17: read-only plugin market + host/gateway diagnostics
     val hostDescribe: com.dshandroid.app.data.HostDescribe? = null,
     val hostDescribeError: String? = null,
@@ -1291,6 +1293,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         lastHealth = health, lastProbe = probe,
                         diagCachedSessions = cachedSessions, diagCachedEvents = cachedEvents,
                         diagPendingOps = pending, diagLoading = false,
+                        tokenStorageText = tokenStorageText(),
                     )
                 }
                 if (cfg != null) refreshPendingOps()
@@ -1348,6 +1351,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Combined at-rest state of the three secret stores, for diagnostics (Step 5). */
+    private fun tokenStorageText(): String {
+        val statuses = listOf(
+            runCatching { profilesStore.vaultStatus() }.getOrNull(),
+            runCatching { store.vaultStatus() }.getOrNull(),
+            runCatching { relayStore.vaultStatus() }.getOrNull(),
+        )
+        return when {
+            statuses.any { it == VaultStatus.UNDECRYPTABLE } -> "Keystore (undecryptable — reconnect required)"
+            statuses.any { it == VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP } -> "Keystore (plain backup retained)"
+            statuses.any { it == VaultStatus.KEYSTORE } -> "Keystore"
+            else -> "plain (fallback)"
+        }
+    }
+
     fun diagnosticsText(): String {
         val s = _state.value
         val h = s.lastHealth
@@ -1370,6 +1388,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Relay: ${s.relayStatusText ?: "?"}")
             appendLine("DSH host: ${s.dshAdminText ?: "?"}")
             appendLine("Plugins: ${s.plugins.size} (${s.plugins.count { it.enabled }} enabled)")
+            appendLine("Token storage: ${tokenStorageText()}")
             appendLine("Crash logs: ${s.crashLogs?.records?.size ?: "?"}")
             s.crashLogsError?.let { appendLine("Crash logs error: $it") }
             s.crashLogs?.recovery?.let { appendLine("Crash recovery: enabled=${it.enabled} supervised=${it.supervised} supervisorPid=${it.supervisorPid}") }
