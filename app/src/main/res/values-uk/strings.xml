@@ -40,6 +40,12 @@
     <string name="chat_menu_skills">Скіли</string>
     <string name="chat_menu_schedules">Розклади</string>
     <string name="composer_hint">Написати DSH…  (/ — команди)</string>
+    <string name="read_aloud_action">Читати вголос</string>
+    <string name="read_aloud_stop">Зупинити читання вголос</string>
+    <string name="read_aloud_unavailable">Перетворення тексту на мовлення недоступне на цьому пристрої.</string>
+    <string name="read_aloud_no_voice">Не встановлено голос для читання вголос.</string>
+    <string name="read_aloud_empty">Немає тексту для читання вголос.</string>
+    <string name="read_aloud_failed">Не вдалося прочитати вголос.</string>
 
     <string name="sheet_diagnostics">Діагностика</string>
     <string name="sheet_gateways">Шлюзи</string>
@@ -51,4 +57,8 @@
     <string name="models_providers_btn">Моделі та провайдери…</string>
     <string name="admin_relay_status">Статус relay</string>
     <string name="admin_dsh_info">Хост DSH</string>
+    <string name="handoff_continue">Продовжити: %1$s</string>
+    <string name="handoff_opened_on">Відкрито на %1$s</string>
+    <string name="sheet_context_details">Деталі контексту</string>
+    <string name="context_detail_stale">Ці деталі можуть бути застарілими — контекст сесії змінився під час завантаження. Оновіть ще раз.</string>
 </resources>

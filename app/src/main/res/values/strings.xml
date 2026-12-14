@@ -40,6 +40,12 @@
     <string name="chat_menu_skills">Skills</string>
     <string name="chat_menu_schedules">Schedules</string>
     <string name="composer_hint">Message DSH…  (/ for commands)</string>
+    <string name="read_aloud_action">Read aloud</string>
+    <string name="read_aloud_stop">Stop read-aloud</string>
+    <string name="read_aloud_unavailable">Text-to-speech is not available on this device.</string>
+    <string name="read_aloud_no_voice">No voice is installed for text-to-speech.</string>
+    <string name="read_aloud_empty">Nothing to read aloud.</string>
+    <string name="read_aloud_failed">Read-aloud failed.</string>
 
     <string name="sheet_diagnostics">Diagnostics</string>
     <string name="sheet_gateways">Gateways</string>
@@ -51,4 +57,8 @@
     <string name="models_providers_btn">Models &amp; providers…</string>
     <string name="admin_relay_status">Relay status</string>
     <string name="admin_dsh_info">DSH host</string>
+    <string name="handoff_continue">Continue: %1$s</string>
+    <string name="handoff_opened_on">Opened on %1$s</string>
+    <string name="sheet_context_details">Context details</string>
+    <string name="context_detail_stale">This detail may be stale — the session context changed while loading. Refresh to retry.</string>
 </resources>

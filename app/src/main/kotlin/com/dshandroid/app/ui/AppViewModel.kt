@@ -14,8 +14,17 @@ import com.dshandroid.app.data.cache.ApprovalRecord
 import com.dshandroid.app.data.cache.SessionCache
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
+import com.dshandroid.app.data.ContextDetail
+import com.dshandroid.app.data.ContextDetailAction
+import com.dshandroid.app.data.HandoffPointer
+import com.dshandroid.app.data.contextDetailAction
+import com.dshandroid.app.data.contextTimelineDetailRev
+import com.dshandroid.app.data.MarketItem
+import com.dshandroid.app.data.recentKindSummary
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
+import com.dshandroid.app.data.handoffDeviceLabel
+import com.dshandroid.app.data.shouldShowHandoffContinue
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.SessionSummary
@@ -201,11 +210,43 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 17: read-only plugin market + host/gateway diagnostics
+    val hostDescribe: com.dshandroid.app.data.HostDescribe? = null,
+    val hostDescribeError: String? = null,
+    val gatewayDiagnostics: com.dshandroid.app.data.GatewayDiagnostics? = null,
+    val gatewayDiagnosticsError: String? = null,
+    val hostGatewayLoading: Boolean = false,
+    val marketIndexes: com.dshandroid.app.data.MarketIndexes? = null,
+    val marketIndexUrl: String? = null,
+    val marketIndexTitle: String? = null,
+    val marketItems: List<com.dshandroid.app.data.MarketItem> = emptyList(),
+    val marketCategories: List<com.dshandroid.app.data.MarketCategory> = emptyList(),
+    val marketCategory: String? = null,
+    val marketSort: String = "",
+    val marketQuery: String = "",
+    val marketOffset: Int = 0,
+    val marketNextOffset: Int? = null,
+    val marketFetchedAt: Long? = null,
+    val marketLoading: Boolean = false,
+    val marketError: String? = null,
+    val pluginDetails: com.dshandroid.app.data.PluginDetails? = null,
+    val pluginDetailsLoading: Boolean = false,
+    val pluginDetailsError: String? = null,
+    val pluginReadme: com.dshandroid.app.data.PluginReadme? = null,
+    val pluginReadmeLoading: Boolean = false,
+    val pluginReadmeError: String? = null,
     // spec #20 ticket 15: read-only model settings snapshot
     val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
     val modelSettingsLoading: Boolean = false,
     val modelSettingsError: String? = null,
 
+    // spec #20 ticket 18: handoff continue pointer + context detail sheet
+    val handoffContinue: HandoffPointer? = null,
+    val contextDetail: ContextDetail? = null,
+    val contextDetailSessionId: String? = null,
+    val contextDetailLoading: Boolean = false,
+    val contextDetailError: String? = null,
+    val contextDetailStale: Boolean = false,
     // spec #20 ticket 13: host-backed @ resolution (composer)
     val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
     val atMentionQuery: String? = null,
@@ -220,6 +261,12 @@ data class AppUiState(
     val discoveredModelsFor: String? = null,
     val discoverModelsBusy: Boolean = false,
     val discoverModelsError: String? = null,
+    // spec #20 ticket 14: workspace management (host rows incl. titles/order)
+    val workspaceMgmt: List<com.dshandroid.app.data.WorkspaceMgmtInfo> = emptyList(),
+    val workspaceMgmtLoading: Boolean = false,
+    val workspaceMgmtError: String? = null,
+    val workspaceMgmtFeedback: String? = null,
+    val workspaceMgmtBusyId: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -629,6 +676,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeSession() {
+        // spec #20 ticket 18: leaving a session writes the handoff pointer
+        // (reference semantics — PUT on leave, not on open). Silent best-effort.
+        val leavingId = _state.value.currentSessionId
+        val leavingTitle = _state.value.currentTitle.ifBlank {
+            _state.value.sessions.firstOrNull { it.sessionId == leavingId }?.title.orEmpty()
+        }
+        if (!leavingId.isNullOrBlank()) putHandoffOnLeave(leavingId, leavingTitle)
         _state.update { it.copy(currentSessionId = null, events = emptyList(), liveReasoning = emptyList()) }
     }
 
@@ -1238,6 +1292,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?.let { com.dshandroid.app.data.parseDshAdminSummary(it) }
                 _state.update { it.copy(relayStatusText = relayText, dshAdminText = dshText) }
                 fetchCrashLogs(c)
+                fetchHostGatewayDiagnostics(c)
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
@@ -1314,6 +1369,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "signal=${entry.signal ?: "—"} exit=${entry.exitCode ?: "—"} attempt=${entry.attempt ?: "—"} " +
                         "frames=${entry.frames.joinToString(",") { frame -> "${frame.file}:${frame.line}:${frame.column}" }}"
                 )
+            }
+            s.hostDescribeError?.let { appendLine("Host describe error: $it") }
+            s.hostDescribe?.let { host ->
+                appendLine("Host: version=${host.version ?: "?"} cwd=${host.cwd ?: "?"} attachedSessions=${host.attachedSessions ?: "?"} home=${host.home ?: "?"} canOpenPath=${host.canOpenPath} metadataOnly=${host.metadataOnly}")
+            }
+            s.gatewayDiagnosticsError?.let { appendLine("Gateway diagnostics error: $it") }
+            s.gatewayDiagnostics?.let { diag ->
+                appendLine("Gateway (/diagnostics): version=${diag.gatewayVersion ?: "?"} protocol=${diag.gatewayProtocol ?: "?"} platform=${diag.gatewayPlatform ?: "?"} node=${diag.gatewayNode ?: "?"} upstream=${diag.upstreamFlavor ?: "?"}")
+                appendLine("Gateway events: mux connected=${diag.muxConnected} reconnects=${diag.muxReconnects} host connected=${diag.hostConnected} reconnects=${diag.hostReconnects}")
+                diag.recentKindSummary()?.let { appendLine("Gateway recent events: $it") }
             }
         }
     }
@@ -2383,6 +2448,152 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- spec #20 ticket 17: plugin market + host/gateway diagnostics ----------
+
+    /**
+     * #17: loads host.describe + gateway /diagnostics into diagnostics state
+     * (called from [refreshDiagnostics]). Each source fails independently
+     * into its own error field; previous values are kept on failure so a
+     * transient error does not blank the section.
+     */
+    private suspend fun fetchHostGatewayDiagnostics(c: GatewayApi) {
+        _state.update { it.copy(hostGatewayLoading = true, hostDescribeError = null, gatewayDiagnosticsError = null) }
+        try {
+            val host = try {
+                c.hostDescribe()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(hostDescribeError = e.message ?: "Host info unavailable") }
+                null
+            }
+            val diag = try {
+                c.gatewayDiagnostics()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(gatewayDiagnosticsError = e.message ?: "Gateway diagnostics unavailable") }
+                null
+            }
+            _state.update {
+                it.copy(
+                    hostDescribe = host ?: it.hostDescribe,
+                    gatewayDiagnostics = diag ?: it.gatewayDiagnostics,
+                    hostGatewayLoading = false,
+                    hostDescribeError = if (host == null) it.hostDescribeError ?: "Host info unavailable" else null,
+                    gatewayDiagnosticsError = if (diag == null) it.gatewayDiagnosticsError ?: "Gateway diagnostics unavailable" else null,
+                )
+            }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(hostGatewayLoading = false) }
+            throw e
+        }
+    }
+
+    /** #17: standalone host/gateway diagnostics reload for the sheet. */
+    fun loadHostGatewayDiagnostics() {
+        val c = client ?: return
+        viewModelScope.launch { fetchHostGatewayDiagnostics(c) }
+    }
+
+    /**
+     * #17: loads the read-only plugin market, mirroring the web client's
+     * search flow: fetch indexes, pick the requested/current/first usable
+     * one, then fetch one page. [sort] "" means auto (relevance with a
+     * query, index order otherwise, as on the web). A page fetched while
+     * browsing keeps the previous `fetchedAt` cursor unless the search,
+     * index, category, or sort changed (callers pass offset 0 then).
+     * Failures land in marketError and keep the previous list visible.
+     */
+    fun loadPluginMarket(
+        query: String = _state.value.marketQuery,
+        indexUrl: String? = _state.value.marketIndexUrl,
+        category: String? = _state.value.marketCategory,
+        sort: String = _state.value.marketSort,
+        offset: Int = 0,
+        forceRefresh: Boolean = false,
+    ) {
+        val c = client ?: return
+        val searching = offset == 0
+        val previous = _state.value
+        val changedSearch = searching && (
+            query != previous.marketQuery || indexUrl != previous.marketIndexUrl ||
+                category != previous.marketCategory || sort != previous.marketSort
+            )
+        _state.update {
+            it.copy(
+                marketLoading = true, marketError = null,
+                marketQuery = query, marketCategory = category, marketSort = sort,
+                marketOffset = offset,
+                marketFetchedAt = if (changedSearch) null else it.marketFetchedAt,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val indexes = withContext(Dispatchers.IO) { c.pluginMarketIndexes() }
+                if (!indexes.available) {
+                    _state.update {
+                        it.copy(
+                            marketIndexes = indexes, marketLoading = false,
+                            marketItems = emptyList(), marketCategories = emptyList(),
+                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
+                        )
+                    }
+                    return@launch
+                }
+                val usable = indexes.indexes.filter { it.code == null }
+                val chosen = usable.firstOrNull { it.url == indexUrl }
+                    ?: usable.firstOrNull { it.url == _state.value.marketIndexUrl }
+                    ?: usable.firstOrNull()
+                if (chosen == null) {
+                    _state.update {
+                        it.copy(
+                            marketIndexes = indexes, marketLoading = false,
+                            marketItems = emptyList(), marketCategories = emptyList(),
+                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
+                        )
+                    }
+                    return@launch
+                }
+                val effectiveSort = sort.takeIf { it.isNotBlank() }
+                    ?: if (query.isNotBlank()) "relevance" else "index"
+                val page = withContext(Dispatchers.IO) {
+                    c.pluginMarket(
+                        indexUrl = chosen.url,
+                        query = query,
+                        category = category,
+                        sort = effectiveSort,
+                        offset = offset,
+                        fetchedAt = if (changedSearch) null else _state.value.marketFetchedAt,
+                        forceRefresh = forceRefresh,
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        marketIndexes = indexes,
+                        marketIndexUrl = chosen.url,
+                        marketIndexTitle = page.indexTitle ?: chosen.title ?: chosen.url,
+                        marketItems = page.items,
+                        marketCategories = page.categories,
+                        marketNextOffset = page.nextOffset,
+                        marketFetchedAt = page.fetchedAt ?: it.marketFetchedAt,
+                        marketLoading = false,
+                        marketError = if (!page.available) {
+                            "Plugin market unavailable${page.code?.let { code -> " ($code)" } ?: ""}."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(marketLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(marketLoading = false, marketError = e.message ?: "Plugin market unavailable") }
+            }
+        }
+    }
+
     // ---------- spec #20 ticket 15: model settings (read-only) ----------
 
     /**
@@ -2446,6 +2657,101 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         modelSettingsLoading = false,
                         modelSettingsError = e.message ?: "Model settings unavailable",
                     )
+                }
+            }
+        }
+    }
+
+    // ---------- spec #20 ticket 18: handoff + context detail ----------
+
+    private fun handoffDevice(): String = handoffDeviceLabel(android.os.Build.MODEL)
+
+    /** GET /handoff on sessions home; the pointer is shown only when fresh and from another device. Silent everywhere. */
+    fun loadHandoffContinue() {
+        val c = client ?: return
+        viewModelScope.launch {
+            try {
+                val pointer = withContext(Dispatchers.IO) { c.handoff() }
+                val show = shouldShowHandoffContinue(pointer, handoffDevice(), System.currentTimeMillis())
+                _state.update { it.copy(handoffContinue = if (show) pointer else null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(handoffContinue = null) }
+            }
+        }
+    }
+
+    /** PUT /handoff when leaving a session (closeSession hook). Silent best-effort. */
+    private fun putHandoffOnLeave(sessionId: String, title: String) {
+        val c = client ?: return
+        val device = handoffDevice()
+        val clientId = _state.value.config?.clientId.orEmpty()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.putHandoff(sessionId, title, device, clientId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort pointer: failures are silent by design.
+            }
+        }
+    }
+
+    /**
+     * POST /api/dsh-context/detail for the sheet, with revision compatibility
+     * against the projection head: mismatch refetches exactly once, a still-
+     * mismatched detail lands with [AppUiState.contextDetailStale] set.
+     */
+    fun loadContextDetail(sessionId: String) {
+        val c = client ?: return
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = sessionId,
+                contextDetailLoading = true, contextDetailError = null, contextDetailStale = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val first = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                if (first == null) {
+                    _state.update { s ->
+                        if (s.contextDetailSessionId == sessionId) s.copy(
+                            contextDetailLoading = false,
+                            contextDetailError = "Context detail unavailable for this session.",
+                        ) else s
+                    }
+                    return@launch
+                }
+                var detail = first
+                var stale = false
+                val firstAction = contextDetailAction(
+                    _state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
+                )
+                if (firstAction == ContextDetailAction.REFETCH_ONCE) {
+                    val second = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                    if (second == null) {
+                        stale = true
+                    } else {
+                        detail = second
+                        stale = contextDetailAction(
+                            _state.value.projections.contextTimelineDetailRev(), second.rev, alreadyRefetched = true,
+                        ) == ContextDetailAction.ACCEPT_STALE
+                    }
+                }
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetail = detail, contextDetailStale = stale, contextDetailLoading = false,
+                    ) else s
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetailLoading = false,
+                        contextDetailError = e.message ?: "Context detail unavailable",
+                    ) else s
                 }
             }
         }
@@ -2515,6 +2821,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Superseded by a newer query (or the @ token closed): the
                 // newer call owns the state now, nothing to apply.
             }
+        }
+    }
+
+    fun clearContextDetail() {
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = null, contextDetailLoading = false,
+                contextDetailError = null, contextDetailStale = false,
+            )
+        }
+    }
+
+    /** #17: opens one market row's details (read-only); clears any stale README. */
+    fun openPluginDetails(item: MarketItem) = openPluginDetails(item.name, item.version)
+
+    /** #17: opens plugin details by package name/version (read-only). */
+    fun openPluginDetails(name: String, version: String? = null) {
+        val c = client ?: return
+        _state.update {
+            it.copy(
+                pluginDetailsLoading = true, pluginDetailsError = null, pluginDetails = null,
+                pluginReadme = null, pluginReadmeError = null, pluginReadmeLoading = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val details = withContext(Dispatchers.IO) { c.pluginDetails(name, version) }
+                _state.update {
+                    it.copy(
+                        pluginDetailsLoading = false,
+                        pluginDetails = details,
+                        pluginDetailsError = if (details == null) "Plugin details unavailable." else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(pluginDetailsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(pluginDetailsLoading = false, pluginDetailsError = e.message ?: "Plugin details unavailable") }
+            }
+        }
+    }
+
+    /** #17: loads one plugin's README as plain text (display only, never executed). */
+    fun loadPluginReadme(name: String) {
+        val c = client ?: return
+        _state.update { it.copy(pluginReadmeLoading = true, pluginReadmeError = null, pluginReadme = null) }
+        viewModelScope.launch {
+            try {
+                val readme = withContext(Dispatchers.IO) { c.pluginReadme(name) }
+                _state.update { it.copy(pluginReadmeLoading = false, pluginReadme = readme) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(pluginReadmeLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(pluginReadmeLoading = false, pluginReadmeError = e.message ?: "README unavailable") }
+            }
+        }
+    }
+
+    /** #17: leaves the details view, dropping details/README state. */
+    fun closePluginDetail() {
+        _state.update {
+            it.copy(
+                pluginDetails = null, pluginDetailsLoading = false, pluginDetailsError = null,
+                pluginReadme = null, pluginReadmeLoading = false, pluginReadmeError = null,
+            )
         }
     }
 
@@ -2690,6 +3063,222 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // sheet keeps its local edits until dismissed, and any
                 // retry with the stale revision fails as a hard error.
                 loadModelSettings()
+            }
+        }
+    }
+
+
+    // ---------- spec #20 ticket 14: workspace management ----------
+    // Rename / remove-registration / move-to-top against the host registry.
+    // Every write is single-attempt (never blindly retried): the gateway
+    // wrapper verifies the host echo, then state is refreshed read-back and
+    // the client-local workbench order is re-synced from the host order
+    // (host order is canonical after a refresh).
+
+    /** Loads host workspace rows (titles + accounted sessions) and mirrors ids/paths into [AppUiState.workspaces]. */
+    fun loadWorkspaceMgmt() {
+        val c = client ?: return
+        _state.update { it.copy(workspaceMgmtLoading = true, workspaceMgmtError = null) }
+        viewModelScope.launch {
+            try {
+                refreshWorkspaceMgmtNow(c)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(workspaceMgmtLoading = false, workspaceMgmtError = e.message ?: "Workspace list unavailable")
+                }
+            }
+        }
+    }
+
+    /** Fetches host rows, installs them, mirrors the plain workspace list, and re-syncs local order from host order. */
+    private suspend fun refreshWorkspaceMgmtNow(c: GatewayApi): List<com.dshandroid.app.data.WorkspaceMgmtInfo> {
+        val rows = withContext(Dispatchers.IO) { c.workspaceMgmtList() }
+        _state.update {
+            it.copy(
+                workspaceMgmt = rows,
+                workspaces = rows.map { ws -> Workspace(ws.workspaceId, ws.path) },
+                workspaceMgmtLoading = false,
+            )
+        }
+        setWorkbenchOrder(
+            com.dshandroid.app.data.cache.WorkbenchOrder(
+                workspaceIds = rows.map { it.workspaceId },
+                sessionIds = rows.associate { it.workspaceId to it.sessionIds },
+            ),
+        )
+        return rows
+    }
+
+    fun clearWorkspaceMgmtFeedback() = _state.update { it.copy(workspaceMgmtFeedback = null, workspaceMgmtError = null) }
+
+    /** Validates locally first (web parity); invalid titles never reach the RPC. */
+    fun renameWorkspaceMgmt(workspaceId: String, rawTitle: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val validation = com.dshandroid.app.data.validateWorkspaceTitle(
+            rawTitle, _state.value.workspaceMgmt, workspaceId,
+        )
+        if (!validation.ok) {
+            _state.update { it.copy(workspaceMgmtError = validation.message, workspaceMgmtFeedback = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.renameWorkspace(workspaceId, validation.title) }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val confirmed = rows.firstOrNull { it.workspaceId == workspaceId }?.title == validation.title
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (confirmed) "Workspace name updated on the Host." else null,
+                        workspaceMgmtError = if (confirmed) null
+                        else "Host did not confirm the new workspace name on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Rename failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes a workspace registration only (directory/files/history stay).
+     * Refuses to run without the explicit impact confirmation from the UI.
+     */
+    fun deleteWorkspaceMgmt(workspaceId: String, confirmed: Boolean) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        if (!confirmed) {
+            _state.update {
+                it.copy(workspaceMgmtError = "Removal cancelled — nothing was removed.", workspaceMgmtFeedback = null)
+            }
+            return
+        }
+        val name = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }?.name ?: "workspace"
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.deleteWorkspace(workspaceId) }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val gone = rows.none { it.workspaceId == workspaceId }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (gone) {
+                            "Removed the workspace registration \"$name\"; conversations and files on disk were not deleted."
+                        } else null,
+                        workspaceMgmtError = if (gone) null
+                        else "Host still lists the workspace on read-back; removal was not confirmed.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Remove failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a workspace to the top of the host registry order; local order re-syncs from the returned order. */
+    fun moveWorkspaceToTop(workspaceId: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val order = _state.value.workspaceMgmt.map { it.workspaceId }
+            .ifEmpty { _state.value.workspaces.map { it.workspaceId } }
+        val anchor = com.dshandroid.app.data.firstOtherId(order, workspaceId)
+        if (anchor == null) {
+            _state.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val hostOrder = withContext(Dispatchers.IO) { c.workspaceInsertBefore(workspaceId, anchor) }
+                if (hostOrder.isNotEmpty()) {
+                    setWorkbenchOrder(_state.value.workbenchOrder.copy(workspaceIds = hostOrder))
+                }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val atTop = rows.firstOrNull()?.workspaceId == workspaceId
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (atTop) "Workspace moved to the top on the Host." else null,
+                        workspaceMgmtError = if (atTop) null
+                        else "Host order did not confirm the move to the top on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a session to the top of its workspace's host manual order. */
+    fun moveSessionToTop(workspaceId: String, sessionId: String) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val row = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
+        val anchor = com.dshandroid.app.data.firstOtherId(row?.sessionIds.orEmpty(), sessionId)
+        if (anchor == null) {
+            _state.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = sessionId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    c.workspaceInsertSessionBefore(workspaceId, sessionId, anchor)
+                }
+                setWorkbenchOrder(
+                    _state.value.workbenchOrder.copy(
+                        sessionIds = _state.value.workbenchOrder.sessionIds + (workspaceId to updated.sessionIds),
+                    ),
+                )
+                val rows = refreshWorkspaceMgmtNow(c)
+                val atTop = rows.firstOrNull { it.workspaceId == workspaceId }?.sessionIds?.firstOrNull() == sessionId
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (atTop) "Conversation moved to the top on the Host." else null,
+                        workspaceMgmtError = if (atTop) null
+                        else "Host order did not confirm the conversation move on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
             }
         }
     }

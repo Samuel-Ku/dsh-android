@@ -972,6 +972,57 @@ class GatewayClient(
   override suspend fun pluginsRevision(): String? =
     pluginsRevisionOf(remoteGet("/remote/api/plugins/state"))
 
+  // -- spec #20 ticket 17: read-only plugin market + host/gateway diagnostics --
+
+  override suspend fun pluginMarketIndexes(): MarketIndexes =
+    parseMarketIndexes(remoteGet("/remote/api/plugins/market/indexes"))
+
+  override suspend fun pluginMarket(
+    indexUrl: String,
+    query: String,
+    category: String?,
+    sort: String,
+    offset: Int,
+    fetchedAt: Long?,
+    forceRefresh: Boolean,
+  ): MarketPage {
+    // Query params mirror the web client (plugin-center.js search()).
+    val params = buildString {
+      append("?q=").append(enc(query))
+      append("&offset=").append(offset)
+      append("&index=").append(enc(indexUrl))
+      append("&sort=").append(enc(sort))
+      if (!category.isNullOrBlank()) append("&category=").append(enc(category))
+      if (fetchedAt != null) append("&fetchedAt=").append(fetchedAt)
+      if (forceRefresh) append("&refresh=1")
+    }
+    return parseMarketPage(remoteGet("/remote/api/plugins/market$params"))
+  }
+
+  override suspend fun pluginDetails(name: String, version: String?): PluginDetails? {
+    val versionParam = if (!version.isNullOrBlank()) "&version=${enc(version)}" else ""
+    return parsePluginDetails(remoteGet("/remote/api/plugins/details?name=${enc(name)}$versionParam"))
+  }
+
+  override suspend fun pluginReadme(name: String): PluginReadme = try {
+    parsePluginReadme(remoteGet("/remote/api/plugins/readme?name=${enc(name)}"))
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: GatewayException) {
+    // ok:false bodies (e.g. code "readme-unavailable") are an expected
+    // unavailable state, not a transport failure — surface them as data.
+    PluginReadme(
+      available = false, content = null, version = null, truncated = false,
+      code = e.code, source = null, versionBasis = null,
+    )
+  }
+
+  override suspend fun hostDescribe(): HostDescribe? =
+    parseHostDescribe(rpc("host.describe", JsonObject(emptyMap())))
+
+  override suspend fun gatewayDiagnostics(): GatewayDiagnostics? =
+    parseGatewayDiagnostics(remoteGet("/diagnostics"))
+
   /** GET with auth headers returning raw bytes (export/file downloads). */
   private suspend fun httpGetBytes(
     url: String,
@@ -1003,6 +1054,59 @@ class GatewayClient(
     val clean = sanitizeCredentialRefs(refs)
     if (clean.isEmpty()) return emptyMap()
     return parseCredentialsDescribe(rpc("credentials.describe", credentialsDescribePayload(clean)))
+  }
+
+  // -- spec #20 ticket 18: handoff + context detail --------------------------
+
+  override suspend fun handoff(): HandoffPointer? {
+    val (status, body) = httpGet("$base/handoff", timeoutMs = 15_000)
+    if (status !in 200..299) throw httpError("handoff", status, body)
+    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
+      ?: throw GatewayException(code = "bad-handoff-response", httpStatus = status, message = "Invalid handoff response")
+    return parseHandoff(parsed)
+  }
+
+  override suspend fun putHandoff(sessionId: String, title: String, device: String, clientId: String) {
+    if (sessionId.isBlank()) return
+    val body = buildJsonObject {
+      put("sessionId", sessionId.trim().take(128))
+      put("title", title.trim().take(200))
+      put("device", device.trim().take(80))
+      put("clientId", clientId.trim().take(96))
+    }
+    val (status, respBody) = httpPutJson("$base/handoff", body, timeoutMs = 15_000)
+    if (status !in 200..299) throw httpError("handoff put", status, respBody)
+  }
+
+  override suspend fun contextDetail(sessionId: String): ContextDetail? {
+    val body = buildJsonObject { put("sessionId", sessionId) }
+    val (status, respBody) = httpPostJson("$base/api/dsh-context/detail", body, timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("context detail", status, respBody)
+    val parsed = runCatching { json.parseToJsonElement(respBody) }.getOrNull() ?: return null
+    val obj = parsed as? JsonObject ?: return null
+    if (obj.bool("ok") == false) {
+      throw GatewayException(
+        code = obj.str("code") ?: obj.str("error"),
+        httpStatus = status,
+        message = obj.str("error") ?: obj.str("code") ?: "context detail rejected",
+      )
+    }
+    return parseContextDetail(parsed)
+  }
+
+  /** PUT variant of [httpPostJson] (handoff writes use PUT, not POST). */
+  private suspend fun httpPutJson(
+    url: String,
+    body: JsonObject,
+    timeoutMs: Long,
+  ): Pair<Int, String> {
+    val headers = authHeaders(token, clientId, json = true)
+    val request = Request.Builder()
+      .url(url)
+      .headers(headers)
+      .put(body.toString().toRequestBody("application/json".toMediaType()))
+      .build()
+    return executeCall(request, timeoutMs)
   }
 
   // -- spec #20 ticket 13: composer @ resolution -------------------------------
@@ -1082,6 +1186,55 @@ class GatewayClient(
         discoverModelsPayload(settingsNs, provider, baseURL, api, apiKey),
       ),
     )
+  }
+
+
+  // -- spec #20 ticket 14: workspace management ---------------------------------
+  // Payloads/response shapes verified live against gateway 8788 (scratch
+  // workspaces). Every write is single-attempt (no retry here or in callers);
+  // rename/delete verify the host echo before returning success.
+
+  override suspend fun workspaceMgmtList(): List<WorkspaceMgmtInfo> =
+    parseWorkspaceMgmtList(rpc("workspace.list", JsonObject(emptyMap())))
+
+  override suspend fun renameWorkspace(workspaceId: String, title: String): WorkspaceMgmtInfo {
+    val value = rpc("workspace.rename", buildWorkspaceRenamePayload(workspaceId, title))
+    return parseRenamedWorkspace(value, workspaceId, title)
+      ?: throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the workspace rename (no matching workspace row returned).",
+      )
+  }
+
+  override suspend fun deleteWorkspace(workspaceId: String) {
+    val value = rpc("workspace.delete", buildWorkspaceDeletePayload(workspaceId))
+    if (!parseWorkspaceDeleteValue(value)) {
+      throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the workspace registration deletion.",
+      )
+    }
+  }
+
+  override suspend fun workspaceInsertBefore(workspaceId: String, beforeWorkspaceId: String?): List<String> {
+    val value = rpc("workspace.insertBefore", buildWorkspaceInsertBeforePayload(workspaceId, beforeWorkspaceId))
+    return parseWorkspaceOrderValue(value)
+  }
+
+  override suspend fun workspaceInsertSessionBefore(
+    workspaceId: String,
+    sessionId: String,
+    beforeSessionId: String?,
+  ): WorkspaceMgmtInfo {
+    val value = rpc(
+      "workspace.insertSessionBefore",
+      buildWorkspaceInsertSessionBeforePayload(workspaceId, sessionId, beforeSessionId),
+    )
+    return parseInsertedSessionWorkspace(value, workspaceId)
+      ?: throw GatewayException(
+        code = "not-verified",
+        message = "Host did not confirm the session reorder (no matching workspace row returned).",
+      )
   }
 
   // -- responses (approval / question) ---------------------------------------
