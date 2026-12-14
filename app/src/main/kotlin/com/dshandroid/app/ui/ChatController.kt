@@ -220,6 +220,11 @@ class ChatController(
     private val _section = MutableStateFlow(ChatSection())
     val state: StateFlow<ChatSection> = _section.asStateFlow()
 
+    /** Disconnect semantics (Step S4a): back to section defaults. */
+    fun reset() {
+        _section.value = ChatSection()
+    }
+
     private var commandPollJob: Job? = null
     private var pendingExportBytes: ByteArray? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
