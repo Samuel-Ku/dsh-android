@@ -70,7 +70,8 @@ data class TodoItemUi(
  * and red (theme error color) at >= 90%.
  *
  * [onOpenPlan] fires when the plan card is tapped; the caller typically
- * presents [PlanReviewSheet] in response.
+ * presents [PlanReviewSheet] in response. [onOpenContext] (ticket #18) fires
+ * when the context card is tapped; null leaves the context card inert.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +83,7 @@ fun GoalPlanCards(
     planSteps: List<String>,
     contextPressure: Double?,
     onOpenPlan: () -> Unit,
+    onOpenContext: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onGoalAction: ((String) -> Unit)? = null,
 ) {
@@ -108,7 +110,7 @@ fun GoalPlanCards(
                 onOpenPlan = onOpenPlan,
             )
         }
-        pressure?.let { ContextPressureCard(pressure = it) }
+        pressure?.let { ContextPressureCard(pressure = it, onOpenContext = onOpenContext) }
     }
 }
 
@@ -312,7 +314,7 @@ private val PressureAmber = Color(0xFFFB8C00)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ContextPressureCard(pressure: Double) {
+private fun ContextPressureCard(pressure: Double, onOpenContext: (() -> Unit)? = null) {
     val fraction = remember(pressure) { pressure.toFloat().coerceIn(0f, 1f) }
     val percent = remember(pressure) { (pressure.coerceIn(0.0, 1.0) * 100).roundToInt() }
     val barColor = when {
@@ -321,7 +323,11 @@ private fun ContextPressureCard(pressure: Double) {
         else -> MaterialTheme.colorScheme.primary
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth().then(
+            if (onOpenContext != null) Modifier.clickable(role = Role.Button) { onOpenContext() } else Modifier,
+        ),
+    ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
