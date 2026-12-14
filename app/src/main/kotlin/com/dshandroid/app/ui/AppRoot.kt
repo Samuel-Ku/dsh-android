@@ -899,6 +899,18 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             error = state.modelSettingsError,
             onRefresh = { vm.loadModelSettings() },
             onDismiss = { modelSettingsOpen = false },
+            editDrafts = state.modelEditDrafts,
+            saving = state.modelSettingsSaving,
+            editError = state.modelSettingsEditError,
+            editNotice = state.modelSettingsEditNotice,
+            discoveredModels = state.discoveredModels,
+            discoveredFor = state.discoveredModelsFor,
+            discoverBusy = state.discoverModelsBusy,
+            discoverError = state.discoverModelsError,
+            onDiscover = { draft, baseURL, api, keyDraft -> vm.discoverProviderModels(draft, baseURL, api, keyDraft) },
+            onSaveEdit = { draft, keyDraft, clearKey -> vm.saveProviderEdit(draft, keyDraft, clearKey) },
+            onClearDiscovered = { vm.clearDiscoveredModels() },
+            onClearEditFeedback = { vm.clearModelEditFeedback() },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }

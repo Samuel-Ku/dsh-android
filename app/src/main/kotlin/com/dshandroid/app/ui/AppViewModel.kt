@@ -210,6 +210,16 @@ data class AppUiState(
     val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
     val atMentionQuery: String? = null,
     val atMentionSessionId: String? = null,
+
+    // spec #20 ticket 16: model settings edit (mutate/credentials/discover)
+    val modelEditDrafts: List<com.dshandroid.app.data.ProviderEditDraft> = emptyList(),
+    val modelSettingsSaving: Boolean = false,
+    val modelSettingsEditError: String? = null,
+    val modelSettingsEditNotice: String? = null,
+    val discoveredModels: List<com.dshandroid.app.data.DiscoveredModel> = emptyList(),
+    val discoveredModelsFor: String? = null,
+    val discoverModelsBusy: Boolean = false,
+    val discoverModelsError: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -2384,7 +2394,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Degradation: a failed primary read surfaces an error and keeps any
      * previous snapshot; a failed presence probe degrades every row's
      * credential state to unknown instead of failing the whole sheet.
-     * Read-only slice — no mutate/credentials.set/unset/discover calls.
+     * Also (re)builds the ticket #16 edit drafts from the same reads;
+     * this loader itself performs no mutate/credentials.set/unset/discover
+     * calls — those live in the ticket #16 section below.
      */
     fun loadModelSettings() {
         val c = client ?: return
@@ -2413,7 +2425,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     settings = settings,
                     credentialsPresent = credentialsPresent,
                 )
-                _state.update { it.copy(modelSettings = snapshot, modelSettingsLoading = false) }
+                val editDrafts = com.dshandroid.app.data.buildProviderEditDrafts(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                _state.update {
+                    it.copy(
+                        modelSettings = snapshot,
+                        modelSettingsLoading = false,
+                        modelEditDrafts = editDrafts,
+                    )
+                }
             } catch (e: CancellationException) {
                 _state.update { it.copy(modelSettingsLoading = false) }
                 throw e
@@ -2501,6 +2524,173 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         atMentionJob = null
         _state.update {
             it.copy(atMentionSuggestions = emptyList(), atMentionQuery = null, atMentionSessionId = null)
+        }
+    }
+
+    // ---------- spec #20 ticket 16: model settings (edit) ----------
+
+    /**
+     * Discovers models for [draft] via llm.discoverModels (ticket #16).
+     * [baseURL]/[api] are the editor's current field values; [apiKeyDraft]
+     * is an optional not-yet-saved key typed in the masked editor field,
+     * forwarded once to the host and never stored in UI state, logged, or
+     * persisted. Results land in [AppUiState.discoveredModels] for explicit
+     * user selection in the sheet — nothing is added automatically.
+     */
+    fun discoverProviderModels(
+        draft: com.dshandroid.app.data.ProviderEditDraft,
+        baseURL: String,
+        api: String,
+        apiKeyDraft: String?,
+    ) {
+        val c = client ?: return
+        if (_state.value.discoverModelsBusy) return
+        _state.update {
+            it.copy(
+                discoverModelsBusy = true,
+                discoverModelsError = null,
+                discoveredModelsFor = draft.provider,
+                discoveredModels = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    c.discoverModels(
+                        settingsNs = draft.settingsNs,
+                        provider = draft.provider,
+                        baseURL = baseURL,
+                        api = api,
+                        apiKey = apiKeyDraft?.trim()?.takeIf { it.isNotEmpty() },
+                    )
+                }
+                _state.update {
+                    if (found.isEmpty()) {
+                        it.copy(
+                            discoverModelsBusy = false,
+                            discoverModelsError = "No models were returned by this provider.",
+                            discoveredModels = emptyList(),
+                        )
+                    } else {
+                        it.copy(discoverModelsBusy = false, discoveredModels = found)
+                    }
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(discoverModelsBusy = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        discoverModelsBusy = false,
+                        discoverModelsError = e.message ?: "Model discovery failed",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Drops discovery results (editor closed or candidates consumed). */
+    fun clearDiscoveredModels() {
+        _state.update {
+            it.copy(
+                discoveredModels = emptyList(),
+                discoveredModelsFor = null,
+                discoverModelsError = null,
+            )
+        }
+    }
+
+    /** Clears save feedback (called when opening/closing the editor). */
+    fun clearModelEditFeedback() {
+        _state.update { it.copy(modelSettingsEditError = null, modelSettingsEditNotice = null) }
+    }
+
+    /**
+     * Saves one provider edit (ticket #16, web saveModelEditor parity):
+     * settings.mutate with changed-fields-only ops + the describe revision
+     * first, then credentials.set/unset when a key action is pending.
+     * [keyDraft] is the masked editor field's transient value — it is
+     * forwarded to credentials.set in this call only and is never put in
+     * UI state, logged, or written to any store. Revision conflicts and
+     * other host failures surface as [AppUiState.modelSettingsEditError]
+     * (hard error, no retry, no blind overwrite); the snapshot is then
+     * reloaded so a fresh revision/draft is in place for the next attempt.
+     * The sheet's per-save confirmation is the caller's gate — this
+     * function validates again regardless.
+     */
+    fun saveProviderEdit(
+        draft: com.dshandroid.app.data.ProviderEditDraft,
+        keyDraft: String?,
+        clearKey: Boolean,
+    ) {
+        val c = client ?: return
+        if (_state.value.modelSettingsSaving) return
+        val pendingKey = keyDraft?.trim().orEmpty()
+        val pendingKeyPresent = pendingKey.isNotEmpty()
+        val validationError =
+            if (_state.value.modelSettings?.writable != true) {
+                "Read-only on this host."
+            } else {
+                com.dshandroid.app.data.providerEditValidationError(draft, pendingKeyPresent)
+            }
+        if (validationError != null) {
+            _state.update { it.copy(modelSettingsEditError = validationError) }
+            return
+        }
+        val ops = com.dshandroid.app.data.buildProviderSettingsOps(draft, pendingKeyPresent)
+        val doSetKey = pendingKeyPresent
+        val doUnsetKey = !doSetKey && clearKey &&
+            draft.keyConfigured == true && !draft.keyRef.isNullOrBlank()
+        if (ops.isEmpty() && !doSetKey && !doUnsetKey) {
+            _state.update { it.copy(modelSettingsEditError = "Nothing to save.") }
+            return
+        }
+        if (ops.isNotEmpty() && draft.revision == null) {
+            _state.update {
+                it.copy(modelSettingsEditError = "Settings revision unavailable — refresh before saving.")
+            }
+            return
+        }
+        _state.update {
+            it.copy(modelSettingsSaving = true, modelSettingsEditError = null, modelSettingsEditNotice = null)
+        }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (ops.isNotEmpty()) {
+                        c.settingsMutate(draft.settingsNs, ops, draft.revision)
+                    }
+                    if (doSetKey) {
+                        c.credentialsSet(draft.keyRef.orEmpty(), pendingKey)
+                    } else if (doUnsetKey) {
+                        c.credentialsUnset(draft.keyRef.orEmpty())
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        modelSettingsSaving = false,
+                        modelSettingsEditNotice = "Provider settings saved.",
+                        discoveredModels = emptyList(),
+                        discoveredModelsFor = null,
+                        discoverModelsError = null,
+                    )
+                }
+                loadModelSettings()
+            } catch (e: CancellationException) {
+                _state.update { it.copy(modelSettingsSaving = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        modelSettingsSaving = false,
+                        modelSettingsEditError = e.message ?: "Save failed",
+                    )
+                }
+                // Resync revision/drafts behind the still-open editor; the
+                // sheet keeps its local edits until dismissed, and any
+                // retry with the stale revision fails as a hard error.
+                loadModelSettings()
+            }
         }
     }
 

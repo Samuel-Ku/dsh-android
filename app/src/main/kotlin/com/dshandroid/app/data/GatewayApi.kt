@@ -392,4 +392,47 @@ interface GatewayApi {
    * [GatewayException] on host failure; callers simply drop session rows.
    */
   suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate>
+
+  // -- spec #20 ticket 16 -------------------------------------------------------
+
+  /**
+   * settings.mutate {ns, ops, expectedRevision} (provider settings edit,
+   * ticket #16). [ops] are changed-fields-only diffs built by
+   * [buildProviderSettingsOps]; [expectedRevision] is the namespace revision
+   * from settings.describe — a host conflict throws [GatewayException] and
+   * is never retried/blind-overwritten by this client. Returns the raw
+   * updated-namespace value. Client-authorized RPC like the web editor;
+   * NO gateway admin API is involved.
+   */
+  suspend fun settingsMutate(
+    ns: String,
+    ops: List<SettingsMutateOp>,
+    expectedRevision: Long?,
+  ): JsonElement
+
+  /**
+   * credentials.set {ref, value} (ticket #16). The value is sent once over
+   * this call and is never logged or persisted app-side by this client.
+   * Blank ref/value throw [IllegalArgumentException] before any RPC.
+   */
+  suspend fun credentialsSet(ref: String, value: String)
+
+  /** credentials.unset {ref} (ticket #16). Blank ref throws before any RPC. */
+  suspend fun credentialsUnset(ref: String)
+
+  /**
+   * llm.discoverModels {settingsNs, provider?, baseURL?, api?, apiKey?}
+   * (ticket #16): candidate models offered by the provider endpoint.
+   * [apiKey] is an optional not-yet-saved key draft, sent once so the host
+   * can discover with it; never logged/persisted app-side. Blank
+   * [settingsNs] throws [IllegalArgumentException] before any RPC; host
+   * failures (e.g. no discovery registered) throw [GatewayException].
+   */
+  suspend fun discoverModels(
+    settingsNs: String,
+    provider: String? = null,
+    baseURL: String? = null,
+    api: String? = null,
+    apiKey: String? = null,
+  ): List<DiscoveredModel>
 }

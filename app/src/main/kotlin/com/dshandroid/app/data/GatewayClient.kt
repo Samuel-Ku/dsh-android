@@ -1031,6 +1031,59 @@ class GatewayClient(
       ),
     )
 
+  // -- spec #20 ticket 16: model settings (edit) ------------------------------
+
+  override suspend fun settingsMutate(
+    ns: String,
+    ops: List<SettingsMutateOp>,
+    expectedRevision: Long?,
+  ): JsonElement {
+    require(ns.isNotBlank()) { "settings.mutate requires a namespace" }
+    // Applying a namespace can take a while host-side (live probe: one
+    // unset response exceeded 30s while still applying server-side).
+    return rpc(
+      "settings.mutate",
+      settingsMutatePayload(ns, ops, expectedRevision),
+      timeoutMs = 90_000,
+    )
+  }
+
+  /**
+   * credentials.set: the value goes straight into the single RPC payload
+   * below. It is never logged (this client logs no RPC bodies), never
+   * stored in client state, and the trimmed ref/value are the only copy
+   * held — by the caller's frame — for the duration of the call.
+   */
+  override suspend fun credentialsSet(ref: String, value: String) {
+    val cleanRef = ref.trim()
+    val cleanValue = value.trim()
+    require(cleanRef.isNotEmpty()) { "credentials.set requires a ref" }
+    require(cleanValue.isNotEmpty()) { "credentials.set requires a value" }
+    rpc("credentials.set", credentialsSetPayload(cleanRef, cleanValue))
+  }
+
+  override suspend fun credentialsUnset(ref: String) {
+    val cleanRef = ref.trim()
+    require(cleanRef.isNotEmpty()) { "credentials.unset requires a ref" }
+    rpc("credentials.unset", credentialsUnsetPayload(cleanRef))
+  }
+
+  override suspend fun discoverModels(
+    settingsNs: String,
+    provider: String?,
+    baseURL: String?,
+    api: String?,
+    apiKey: String?,
+  ): List<DiscoveredModel> {
+    require(settingsNs.isNotBlank()) { "llm.discoverModels requires a settings namespace" }
+    return parseDiscoveredModels(
+      rpc(
+        "llm.discoverModels",
+        discoverModelsPayload(settingsNs, provider, baseURL, api, apiKey),
+      ),
+    )
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
