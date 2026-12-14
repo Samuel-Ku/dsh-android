@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,9 @@ import com.dshandroid.app.data.toolCall
 import com.dshandroid.app.data.toolResult
 import com.dshandroid.app.ui.AppUiState
 import com.dshandroid.app.ui.AppViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.launch
@@ -101,14 +105,31 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var queueOpen by remember { mutableStateOf(false) }
     var noteOpen by remember { mutableStateOf(false) }
     var costOpen by remember { mutableStateOf(false) }
+    var contextOpen by remember { mutableStateOf(false) }
     var boardsOpen by remember { mutableStateOf(false) }
     var boardsWorkspaceId by remember(sessionId) { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Read-aloud (#19): remembered across sessions (engine is per-app), stopped on
+    // session switch/backgrounding, shut down when the chat leaves composition.
+    val readAloud = remember { ReadAloudController(ctx) }
+    DisposableEffect(readAloud) { onDispose { readAloud.shutdown() } }
+    DisposableEffect(sessionId, readAloud) {
+        readAloud.stop()
+        onDispose { readAloud.stop() }
+    }
+    val readAloudLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(readAloudLifecycleOwner, readAloud) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) readAloud.stop()
+        }
+        readAloudLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { readAloudLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var navAttentionOpen by remember { mutableStateOf(false) }
     var navPluginsOpen by remember { mutableStateOf(false) }
     var navSettingsOpen by remember { mutableStateOf(false) }
     var explainApproval by remember { mutableStateOf<com.dshandroid.app.data.RealtimeFrame.ApprovalRequested?>(null) }
     var revertAskOpen by remember { mutableStateOf(false) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val exportScope = rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
@@ -175,6 +196,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Prompt queue") }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
                             DropdownMenuItem(text = { Text("Session note") }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
                             DropdownMenuItem(text = { Text("Session cost") }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_context_details)) }, onClick = { menuOpen = false; vm.loadContextDetail(sessionId); contextOpen = true })
                             DropdownMenuItem(text = { Text(if (state.exportLoading) "Exporting…" else "Export session (.zip)") }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
                             DropdownMenuItem(text = { Text("Task board & teams") }, onClick = {
                                 menuOpen = false
@@ -219,6 +241,17 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             state.approvalSummaryError?.let { err ->
                 Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             }
+            readAloud.hint?.let { hint ->
+                val hintText = androidx.compose.ui.res.stringResource(
+                    when (hint) {
+                        ReadAloudHint.UNAVAILABLE -> com.dshandroid.app.R.string.read_aloud_unavailable
+                        ReadAloudHint.NO_VOICE -> com.dshandroid.app.R.string.read_aloud_no_voice
+                        ReadAloudHint.EMPTY -> com.dshandroid.app.R.string.read_aloud_empty
+                        ReadAloudHint.FAILED -> com.dshandroid.app.R.string.read_aloud_failed
+                    },
+                )
+                Text(hintText, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            }
             state.downloadFeedback?.let { feedback ->
                 Text(feedback, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             }
@@ -229,7 +262,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 if (state.loadingHistory && state.events.isEmpty()) {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 } else {
-                    ChatList(state, vm, sessionId, onImageClick = { viewerImage = it }, onTurnChanges = { seq ->
+                    ChatList(state, vm, sessionId, readAloud, onImageClick = { viewerImage = it }, onTurnChanges = { seq ->
                         vm.loadTurnChanges(sessionId, seq); turnDiffOpen = true
                     })
                 }
@@ -268,6 +301,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 goalText = goalText, goalPhase = goalPhase, todos = uiTodos,
                 planTitle = planTitle, planSteps = planSteps, contextPressure = ctxPressure,
                 onOpenPlan = { planOpen = true },
+                onOpenContext = { vm.loadContextDetail(sessionId); contextOpen = true },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 onGoalAction = { action -> vm.goalAction(action) },
             )
@@ -285,17 +319,26 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             val atToken = remember(composerText) {
                 Regex("(?:^|\\s)@([^\\s@]*)$").find(composerText)?.groupValues?.get(1)
             }
-            LaunchedEffect(atToken) { if (atToken != null) vm.loadAtRefs(sessionId) }
+            LaunchedEffect(atToken) {
+                if (atToken != null) vm.loadAtMentions(sessionId, atToken) else vm.clearAtMentions()
+            }
             if (atToken != null) {
-                val matches = state.atRefEntries.filter {
-                    it.name.contains(atToken, ignoreCase = true) || it.path.contains(atToken, ignoreCase = true)
-                }.take(5)
+                val matches = state.atMentionSuggestions
                 if (matches.isNotEmpty()) {
                     Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        matches.forEach { entry ->
+                        matches.forEach { suggestion ->
                             TextButton(onClick = {
-                                composerText = composerText.substringBeforeLast("@") + "@" + entry.path + " "
-                            }) { Text("@" + entry.name, maxLines = 1) }
+                                composerText = composerText.substringBeforeLast("@") + suggestion.insertText + " "
+                            }) {
+                                Text(suggestion.label, maxLines = 1)
+                                if (suggestion.detail.isNotBlank()) {
+                                    Text(
+                                        "  " + suggestion.detail,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -765,6 +808,16 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             onDismiss = { costOpen = false },
         )
     }
+    if (contextOpen) {
+        ContextDetailSheet(
+            detail = state.contextDetail,
+            loading = state.contextDetailLoading,
+            error = state.contextDetailError,
+            stale = state.contextDetailStale,
+            onRefresh = { vm.loadContextDetail(sessionId) },
+            onDismiss = { contextOpen = false; vm.clearContextDetail() },
+        )
+    }
     if (boardsOpen) {
         BoardsSheet(
             workspaces = state.workspaces,
@@ -870,7 +923,7 @@ private fun extractPlanTitle(plan: kotlinx.serialization.json.JsonObject?): Stri
     }
 
 @Composable
-private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
+private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, readAloud: ReadAloudController, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
     val listState = rememberLazyListState()
     // View-layer filter only (ticket #8): cache/history/realtime untouched.
     val visibleEvents = remember(state.events, state.composerPrefs.hideToolCalls) {
@@ -889,13 +942,13 @@ private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, onI
             }
         }
         items(visibleEvents, key = { it.seq }, contentType = { it.type }) { event ->
-            EventRow(event = event, state = state, vm = vm, sessionId = sessionId, onImageClick = onImageClick, onTurnChanges = onTurnChanges)
+            EventRow(event = event, state = state, vm = vm, sessionId = sessionId, readAloud = readAloud, onImageClick = onImageClick, onTurnChanges = onTurnChanges)
         }
     }
 }
 
 @Composable
-private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
+private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sessionId: String, readAloud: ReadAloudController, onImageClick: (String) -> Unit, onTurnChanges: (Long) -> Unit) {
     when (event.type) {
         "user/message", "assistant/message", "assistant/attempt" -> {
             val parsed = remember(event.seq) { event.parseMessage() } ?: return
@@ -909,6 +962,29 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
                 Column(modifier = Modifier.padding(10.dp)) {
                     Text(if (isUser) "You" else "DSH", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     parsed.blocks.forEach { block -> BlockView(block, state, vm, sessionId, onImageClick) }
+                    // Read-aloud (#19): finalized assistant replies only; text blocks
+                    // only (no reasoning/tool payloads). Explicit tap, never autoplay.
+                    if (!isUser && event.type == "assistant/message") {
+                        val speechText = remember(event.seq, parsed.blocks) {
+                            parsed.blocks.filterIsInstance<ParsedBlock.Text>().joinToString("\n\n") { it.text }
+                        }
+                        if (speechText.isNotBlank()) {
+                            val speakingThis = readAloud.speakingMessageKey == event.seq.toString()
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    if (speakingThis) readAloud.stop()
+                                    else readAloud.speak(event.seq.toString(), speechText)
+                                }) {
+                                    Text(
+                                        androidx.compose.ui.res.stringResource(
+                                            if (speakingThis) com.dshandroid.app.R.string.read_aloud_stop
+                                            else com.dshandroid.app.R.string.read_aloud_action,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -40,6 +40,16 @@ batch plan at the end. Line counts are reference-repo lines.
 > system trust only and need a publicly-certified broker front). Release 1.2.0 is
 > signed with the machine debug key for sideload distribution. Known remaining
 >
+> **Update (spec #20, tickets #13–#19):** host-backed `@` mentions (#13),
+> workspace rename/remove/reorder (#14), model settings read + edit
+> (revision-checked mutate, key set/clear, discovery without the unsaved
+> key draft) (#15/#16), read-only plugin market + host/gateway diagnostics
+> (#17), cross-device handoff continue-card + context-detail sheet (#18),
+> and on-device read-aloud (#19) shipped; 365 unit tests green. Our way (better): pure
+> data-layer parsers/diffs unit-tested against recorded gateway shapes;
+> web-parity semantics (empty-array ≠ failure, clientId-first handoff
+> identity, phased-save partial reporting) kept, internals ours.
+>
 > Full verified gap list with priorities: `docs/IMPLEMENTATION-BACKLOG.md`.
 > gaps are unchanged: admin write actions stay desktop-side, full i18n long-tail,
 > GenUI echart raw-option fallback, token-at-rest hardening (Keystore).
@@ -58,11 +68,11 @@ batch plan at the end. Line counts are reference-repo lines.
 | `activity.js` (430) | Compact activity grouping (tool calls/results, attempts, reasoning rows) | partial — `ParsedBlock` model done; grouping UI basic | durable events | 2 | Pure-Kotlin event→row reducer (testable) feeding keyed lazy rows; grouping computed off main thread |
 | `chat-files.js` (402) | Chat attachments: picker staging, 4MiB chunk upload, receipt flow | done — `uploadChatFile()` + picker UI | `POST /fs/upload` | 1 | Native streaming upload with SHA-256 computed *while* streaming (MessageDigest), no pure-JS SHA-256 pass, no whole-file buffering |
 | `session-search.js` (977) | Host-backed full-text session search, workspace filter, hit locating | missing | `session.search` RPC (`:718`) | 3 | Paged hits list with jump-to-seq deep link into cached history; debounced queries, cancel-on-type |
-| `session-management.js` (742) | Pin/unpin, unarchive, workspace rename, registration removal (receipt-writes) | missing | host RPCs via operations receipts | 3 | Same writes through operations journal (Batch 1 data seam + `callRpc`), optimistic UI with rollback on reject |
+| `session-management.js` (742) | Pin/unpin, unarchive, workspace rename, registration removal (receipt-writes) | done — workspace rename/remove/reorder shipped (#14, spec #20); pin/unarchive on sessions home | host RPCs via operations receipts | 3 | Same writes through operations journal (Batch 1 data seam + `callRpc`), optimistic UI with rollback on reject. Ours: impact-confirmed registration-only removal + read-back verification after every write |
 | `session-deck.js` (180) | Priority context cards above chat (approval > question > goal…) | partial — cards landing (lead `GoalPlanCards.kt`); priority stack policy missing | projections + realtime frames | 2 | One prioritized card stack state machine in VM; cards are typed Compose, animations via `AnimatedVisibility` |
 | `session-cache.js` (85) | Session-list cache keys/migration | missing (in-memory only) | none (local) | 3 | Versioned DataStore keys; stale-while-revalidate list paint on cold start |
 | `session-presets.js` (47) | Host-provided agent conversation types for create | missing | preset catalog RPC (host-provided list) | 2 | Typed passthrough in create-session sheet; invalid/stale selection blocks create with reason |
-| `composer-tools.js` (888) | `/` commands, `@` file refs, quote-selection refs in composer | partial — slash diversion done; suggestions `@`/quote missing | `/remote/api/command`, `/fs/list` | 2 | Compose suggestion chips fed by `skills.list` + `/fs/list`; inserts never send implicitly |
+| `composer-tools.js` (888) | `/` commands, `@` file refs, quote-selection refs in composer | done for `@` — host-backed file/session mentions with `/fs/list` fallback shipped (#13, spec #20); slash diversion done; quote refs still missing | `/remote/api/command`, `/fs/list` | 2 | Compose suggestion chips fed by `skills.list` + `/fs/list`; inserts never send implicitly. Ours: per-source fallback only on failure/unusable shape — a genuine empty host answer never falls back |
 | `slash-suggestions.js` (196) | Slash menu with skill entries | partial (lead `SlashSuggestions.kt` landing; data: `callRpc("skills.list")`) | `skills.list`, `/remote/api/command` | 2 | Debounced filter over locally cached catalog; works offline from cache |
 | `skills.js` (202) | Read-only skills center (skill text shown as text) | missing | `skills.list` + skill detail RPCs | 5 | Read-only catalog UI; skill text rendered as plain text blocks — execution stays host-side by construction |
 | `host-queue.js` (232) | Per-session prompt queue display/accept | partial — `session/queue` frames pass through as `RealtimeFrame.Other` | `session/queue` frames | 2 | Typed queue model in VM from passthrough payload; queue row with cancel affordance where host allows |
@@ -81,9 +91,9 @@ batch plan at the end. Line counts are reference-repo lines.
 | `setup.js` (213) | First-use setup: install app + connect first phone (QR/manual) | partial — manual connect with probe done; QR missing | `/health` + auth probe | 5 | Connect screen with QR scan (CameraX/ML Kit) prefill + probe-before-save (already the pattern) |
 | `onboarding.js` (253) | Guided practice walkthrough | missing | none | 5 | First-run pager/coach-marks over the real screens; skippable, no network |
 | `diagnostics.js` (229) | Bounded support-evidence export (no bodies/secrets) | missing | none (local ring buffer) | 5 | Structured in-memory event ring (transport states, errors) → JSON export via share sheet |
-| `doctor.js` (769) | Doctor: quota notice, read-only probe session, issue-ready report | partial — `health()`/`authProbe()` exist; doctor flow missing | host describe/probe RPCs | 5 | Native diagnostics screen: health/auth/WS/poll state + copyable report; probe session created read-only, auto-closed |
+| `doctor.js` (769) | Doctor: quota notice, read-only probe session, issue-ready report | partial — `health()`/`authProbe()` exist; `host.describe` + gateway `/diagnostics` rows shipped in Diagnostics (#17, spec #20); full doctor flow still missing | host describe/probe RPCs | 5 | Native diagnostics screen: health/auth/WS/poll state + copyable report; probe session created read-only, auto-closed. Ours: host/gateway facts appended to the existing sheet — no new screen |
 | `doctor-entry.js` (94) | Doctor entry points (host panel/admin) | missing | same as doctor | 5 | Single diagnostics entry in settings + long-press server row |
-| `insights.js` (290) | Read-only context/cost insights UI | partial — data accessors landed Batch 1 (`contextPressure`, `tokenUsageText`); UI missing | projections; `/stats/summary?days=7` | 2–3 | Live meter from projections (no polling) + cached daily summary chart (Compose canvas) |
+| `insights.js` (290) | Read-only context/cost insights UI | partial — context meter + context-detail sheet shipped (#18, spec #20; revision-checked with stale-on-unknown); cost insights UI still missing | projections; `/stats/summary?days=7` | 2–3 | Live meter from projections (no polling) + cached daily summary chart (Compose canvas). Ours: mismatch refetches once, unverifiable detail is flagged stale — never silently trusted |
 | `teams.js` (98) | AgentTeams read-only view | missing | `agentTeam` projection; `subagent.list` | 2–7 | Team status derived from projections+subagent list in one selector; read-only first |
 | `subagents.js` (348) | Subagent browser (lazy level-by-level disclosure) | missing | `subagent.list`, `subagent.interrupt` | 2 | Lazy-disclosure list with typed `callRpc` wrappers; interrupt with confirm + undo toast window |
 | `workflow.js` (536) | 0.8 task navigation: overview attention routing (pending-first) | partial — connection snapshot concept in data layer; attention home missing | realtime snapshot (host/mux states) | 7 | Attention row on sessions home computed by pure Kotlin reducer from classified frames — no polling timers |
@@ -96,7 +106,7 @@ batch plan at the end. Line counts are reference-repo lines.
 | `approval-records.js` (301) | Durable approval audit (asked/decided + auto-review denials) | missing (live cards done; audit view missing) | durable events `approval/asked|decided` | 3 | Audit timeline screen filtered from cached events; records are read-only projections |
 | `approval-summary.js` (78) | Cached/click-triggered approval explanations | missing | summary RPC (on demand only) | 2 | "Explain" button fetches+ caches per approval id; never auto-called during render (same rule, native cache) |
 | `permission-presets.js` (159) | Host permission presets (sandbox mode + approval policy) | missing | host preset list RPC | 2 | Preset chips in session menu; list is host-provided only (no guessed defaults — same safety rule) |
-| `plugin-center.js` (666) | Plugin center (install/manage plugin views) | missing | plugin-center endpoints | 5–7 | Read-only catalog + enable state first; plugin-contributed views only if declarative — arbitrary code in WebView is a security downgrade we won't ship |
+| `plugin-center.js` (666) | Plugin center (install/manage plugin views) | read-only shipped — market catalog/details/README as plain text (#17, spec #20); installs stay desktop-side by design | plugin-center endpoints | 5–7 | Read-only catalog + enable state first; plugin-contributed views only if declarative — arbitrary code in WebView is a security downgrade we won't ship. Ours: README rendered as plain text only, never markup |
 | `plugin.js` (228) | Plugin quick-status panel (`/remote/admin/api`) | missing | `/remote/admin/api` | 5 | Status card row in diagnostics screen |
 | `extensions.js` (215) | Optional plugin views + session actions | missing | plugin endpoints | 7 | Sandboxed declarative extension slots only; session actions via typed intents |
 | `theme.js` (169) | Skin system (`html[data-theme]`, localStorage priority) | missing | none | 5 | DataStore-persisted Material seeds + dynamic color; system dark/light followed properly |
@@ -154,7 +164,7 @@ update-notes modal (`desktop.js:597`, skip — store updates), donate (`desktop.
 | `approval-summary.mjs` | On-demand approval explanations | missing | 2 | Cached explain-on-tap (see approval-summary.js row) |
 | `doctor-skill.mjs` / `doctor-target.mjs` | Doctor probe target + skill | missing | 5 | Native diagnostics screen (see doctor.js row) |
 | `file-delivery.mjs` | Host file delivery into inbox | missing | 3 | File-inbox native equivalent (confirm sheet + SAF) |
-| `market.mjs` | Plugin market listing | missing | 7 | Read-only market list only if host exposes it; no install path from phone v1 |
+| `market.mjs` | Plugin market listing | done (read-only) — indexes/list/details/README shipped (#17, spec #20) | 7 | Read-only market list only if host exposes it; no install path from phone v1. Ours: localized titles resolved in the parser; unusable indexes shown disabled with their code, never silently dropped |
 | `gateway-stats.cjs` | Gateway statistics feed | missing | 5 | Stats cards in diagnostics from same feed |
 
 ## 4. Relay client-visible surface

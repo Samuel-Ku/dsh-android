@@ -361,4 +361,179 @@ interface GatewayApi {
 
   /** B23: current plugins/state revision token (string or number), or null. */
   suspend fun pluginsRevision(): String?
+
+  // -- spec #20 ticket 17: read-only plugin market + host/gateway diagnostics --
+
+  /**
+   * #17: GET /remote/api/plugins/market/indexes. Read-only catalog browse;
+   * an unavailable result (host without the plugin routes / no indexes)
+   * parses to available=false instead of throwing.
+   */
+  suspend fun pluginMarketIndexes(): MarketIndexes
+
+  /**
+   * #17: GET /remote/api/plugins/market with the web client's params
+   * (q, offset, index, sort, category?, fetchedAt?, refresh?). [sort] is
+   * the wire string (see [MarketSort.wire]); passed verbatim.
+   */
+  suspend fun pluginMarket(
+    indexUrl: String,
+    query: String = "",
+    category: String? = null,
+    sort: String = "index",
+    offset: Int = 0,
+    fetchedAt: Long? = null,
+    forceRefresh: Boolean = false,
+  ): MarketPage
+
+  /** #17: GET /remote/api/plugins/details?name=&version=; null when no item. */
+  suspend fun pluginDetails(name: String, version: String? = null): PluginDetails?
+
+  /**
+   * #17: GET /remote/api/plugins/readme?name= as plain text (never executed).
+   * Unavailable variants (no-readme / readme-unavailable) parse to
+   * available=false instead of throwing.
+   */
+  suspend fun pluginReadme(name: String): PluginReadme
+
+  /** #17: host.describe RPC (read-only host metadata); null when unusable. */
+  suspend fun hostDescribe(): HostDescribe?
+
+  /** #17: GET /diagnostics gateway summary; null when the body is unusable. */
+  suspend fun gatewayDiagnostics(): GatewayDiagnostics?
+  // -- spec #20 ticket 15 ------------------------------------------------------
+
+  /** llm.providers RPC (read-only provider catalog for the model settings sheet). */
+  suspend fun llmProviders(): List<LlmProvider>
+
+  /** settings.describe RPC (namespaces with effective values + revisions). Read-only. */
+  suspend fun settingsDescribe(): SettingsDescribe
+
+  /**
+   * credentials.describe RPC for [refs]: ref -> presence only (configured
+   * flag). Credential values are never requested or returned here; empty or
+   * blank ref lists return an empty map without an RPC.
+   */
+  suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean>
+
+  // -- spec #20 ticket 18 -----------------------------------------------------
+
+  /**
+   * GET /handoff cross-device continue pointer, or null when none is stored
+   * (the gateway already returns null for pointers older than 7 days).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun handoff(): HandoffPointer?
+
+  /**
+   * PUT /handoff {sessionId,title,device,clientId} — write the continue
+   * pointer when *leaving* a session (reference semantics, not on open).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun putHandoff(sessionId: String, title: String, device: String, clientId: String)
+
+  /**
+   * POST /api/dsh-context/detail {sessionId} -> {rev, head, events}, or null
+   * when the host shape is unusable. HTTP failures throw [GatewayException].
+   */
+  suspend fun contextDetail(sessionId: String): ContextDetail?
+
+  // -- spec #20 ticket 13 -------------------------------------------------------
+
+  /**
+   * Host file-reference index for composer `@` (RPC `fileReferences.list`
+   * {sessionId, query}). Throws [GatewayException] on host failure, including
+   * an RPC success whose body shape is unusable (not a JSON array); a genuine
+   * empty JSON array returns an empty list. Callers fall back to the /fs/list
+   * listing for this source only on failure.
+   */
+  suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference>
+
+  /**
+   * Session mention candidates for composer `@` (RPC
+   * `sessionReferenceResolver.candidates` {sessionId, query}). Throws
+   * [GatewayException] on host failure; callers simply drop session rows.
+   */
+  suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate>
+
+  // -- spec #20 ticket 16 -------------------------------------------------------
+
+  /**
+   * settings.mutate {ns, ops, expectedRevision} (provider settings edit,
+   * ticket #16). [ops] are changed-fields-only diffs built by
+   * [buildProviderSettingsOps]; [expectedRevision] is the namespace revision
+   * from settings.describe — a host conflict throws [GatewayException] and
+   * is never retried/blind-overwritten by this client. Returns the raw
+   * updated-namespace value. Client-authorized RPC like the web editor;
+   * NO gateway admin API is involved.
+   */
+  suspend fun settingsMutate(
+    ns: String,
+    ops: List<SettingsMutateOp>,
+    expectedRevision: Long?,
+  ): JsonElement
+
+  /**
+   * credentials.set {ref, value} (ticket #16). The value is sent once over
+   * this call and is never logged or persisted app-side by this client.
+   * Blank ref/value throw [IllegalArgumentException] before any RPC.
+   */
+  suspend fun credentialsSet(ref: String, value: String)
+
+  /** credentials.unset {ref} (ticket #16). Blank ref throws before any RPC. */
+  suspend fun credentialsUnset(ref: String)
+
+  /**
+   * llm.discoverModels {settingsNs, provider?, baseURL?, api?}
+   * (ticket #16): candidate models offered by the provider endpoint. The
+   * unsaved key draft is deliberately never forwarded — discovery runs with
+   * the host's stored credentials. Blank [settingsNs] throws
+   * [IllegalArgumentException] before any RPC; host failures (e.g. no
+   * discovery registered) throw [GatewayException] and surface as-is.
+   */
+  suspend fun discoverModels(
+    settingsNs: String,
+    provider: String? = null,
+    baseURL: String? = null,
+    api: String? = null,
+  ): List<DiscoveredModel>
+  // -- spec #20 ticket 14: workspace management ---------------------------------
+  // Live-verified shapes (gateway 8788, scratch workspaces): rename returns
+  // {workspace}, delete returns {deleted:true}, insertBefore returns the
+  // complete {workspaceIds} order, insertSessionBefore returns {workspace}.
+  // Omitted anchors append at the end. Writes are single-attempt, never
+  // auto-retried; callers confirm-then-refresh with read-back verification.
+
+  /** workspace.list rows with titles + accounted sessionIds, in host order. */
+  suspend fun workspaceMgmtList(): List<WorkspaceMgmtInfo>
+
+  /**
+   * workspace.rename; the returned row must match [workspaceId] and the
+   * trimmed [title] or this throws [GatewayException] (not-verified).
+   */
+  suspend fun renameWorkspace(workspaceId: String, title: String): WorkspaceMgmtInfo
+
+  /**
+   * workspace.delete — registration only (directory, files and conversation
+   * history stay). Throws [GatewayException] unless the host confirms
+   * {deleted:true}.
+   */
+  suspend fun deleteWorkspace(workspaceId: String)
+
+  /**
+   * workspace.insertBefore; null [beforeWorkspaceId] appends at the end.
+   * Returns the complete resulting host order.
+   */
+  suspend fun workspaceInsertBefore(workspaceId: String, beforeWorkspaceId: String? = null): List<String>
+
+  /**
+   * workspace.insertSessionBefore within one workspace; null
+   * [beforeSessionId] appends at the end of that workspace's manual order.
+   * Returns the updated workspace row.
+   */
+  suspend fun workspaceInsertSessionBefore(
+    workspaceId: String,
+    sessionId: String,
+    beforeSessionId: String? = null,
+  ): WorkspaceMgmtInfo
 }

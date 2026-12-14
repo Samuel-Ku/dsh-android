@@ -221,12 +221,15 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var attentionOpen by remember { mutableStateOf(false) }
     var hostsOpen by remember { mutableStateOf(false) }
     var workbenchOpen by remember { mutableStateOf(false) }
+    var workspaceMgmtOpen by remember { mutableStateOf(false) }
     var boardsOpen by remember { mutableStateOf(false) }
     var boardsWorkspaceId by remember { mutableStateOf<String?>(null) }
     var doctorOpen by remember { mutableStateOf(false) }
     var feedbackOpen by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var preflightOpen by remember { mutableStateOf(false) }
+    var marketOpen by remember { mutableStateOf(false) }
+    var modelSettingsOpen by remember { mutableStateOf(false) }
     val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val drawerScope = rememberCoroutineScope()
     val attentionCount = remember(state.pendingApprovals, state.pendingQuestions) {
@@ -265,7 +268,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             pendingCounts = pendingBySession,
         )
     }
-    LaunchedEffect(Unit) { vm.refreshWorkspaces() }
+    LaunchedEffect(Unit) { vm.refreshWorkspaces(); vm.loadHandoffContinue() }
     LaunchedEffect(query) { vm.searchHost(query) }
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -296,6 +299,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     label = { Text("Workbench") },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_workspace_mgmt)) },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadWorkspaceMgmt(); workspaceMgmtOpen = true } },
                 )
                 NavigationDrawerItem(
                     label = { Text("Task board & teams") },
@@ -394,6 +402,31 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             }
             if (state.sessionsError != null) {
                 Text(state.sessionsError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            // spec #20 ticket 18: handoff continue card (foreign-device pointer only, VM-filtered)
+            state.handoffContinue?.let { pointer ->
+                val title = pointer.title.ifBlank {
+                    state.sessions.firstOrNull { it.sessionId == pointer.sessionId }?.title.orEmpty()
+                }.ifBlank { androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.common_untitled_session) }
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clickable { vm.openSession(pointer.sessionId) },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_continue, title),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                        )
+                        if (pointer.device.isNotBlank()) {
+                            Text(
+                                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_opened_on, pointer.device),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
             if (state.sessions.isNotEmpty()) {
                 OutlinedTextField(
@@ -497,7 +530,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
-                                            Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
+                                            Text(session.title.ifBlank { androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.common_untitled_session) }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
                                             pendingBySession[session.sessionId]?.takeIf { it > 0 }?.let { count ->
                                                 Text("● $count", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                                             }
@@ -580,6 +613,8 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
                     TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadPluginMarket(); marketOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_plugin_market)) }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadModelSettings(); modelSettingsOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.models_providers_btn)) }
                     Text(
                         androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
@@ -648,6 +683,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             crashLogsError = state.crashLogsError,
             onSendTestNotification = { vm.sendTestNotification() },
             testNotificationFeedback = state.diagTestNotificationFeedback,
+            hostDescribe = state.hostDescribe,
+            hostDescribeError = state.hostDescribeError,
+            gatewayDiagnostics = state.gatewayDiagnostics,
+            gatewayDiagnosticsError = state.gatewayDiagnosticsError,
+            hostGatewayLoading = state.hostGatewayLoading,
             onRefresh = { vm.refreshDiagnostics() },
             onShare = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -799,6 +839,27 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             onDismiss = { workbenchOpen = false },
         )
     }
+    if (workspaceMgmtOpen) {
+        com.dshandroid.app.ui.chat.WorkspaceMgmtSheet(
+            workspaces = state.workspaceMgmt,
+            sessions = state.sessions,
+            archivedIds = state.archivedIds,
+            pinnedIds = state.pinnedIds,
+            loading = state.workspaceMgmtLoading,
+            error = state.workspaceMgmtError,
+            feedback = state.workspaceMgmtFeedback,
+            busyId = state.workspaceMgmtBusyId,
+            onRefresh = { vm.loadWorkspaceMgmt() },
+            onRename = { id, title -> vm.renameWorkspaceMgmt(id, title) },
+            onRemove = { id -> vm.deleteWorkspaceMgmt(id, confirmed = true) },
+            onMoveWorkspaceTop = { id -> vm.moveWorkspaceToTop(id) },
+            onMoveSessionTop = { wsId, sid -> vm.moveSessionToTop(wsId, sid) },
+            onMoveWorkspaceStep = { id, up -> vm.moveWorkspaceStep(id, up) },
+            onMoveSessionStep = { wsId, sid, up -> vm.moveSessionStep(wsId, sid, up) },
+            onOpenSession = { sid -> workspaceMgmtOpen = false; vm.openSession(sid) },
+            onDismiss = { workspaceMgmtOpen = false },
+        )
+    }
     if (boardsOpen) {
         com.dshandroid.app.ui.chat.BoardsSheet(
             workspaces = state.workspaces,
@@ -888,6 +949,64 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             error = state.preflightError,
             onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
             onDismiss = { preflightOpen = false; vm.clearPreflight() },
+        )
+    }
+    if (marketOpen) {
+        com.dshandroid.app.ui.chat.PluginMarketSheet(
+            state = com.dshandroid.app.ui.chat.PluginMarketUiState(
+                indexes = state.marketIndexes,
+                selectedIndexUrl = state.marketIndexUrl,
+                indexTitle = state.marketIndexTitle,
+                items = state.marketItems,
+                categories = state.marketCategories,
+                selectedCategory = state.marketCategory,
+                sort = state.marketSort,
+                query = state.marketQuery,
+                offset = state.marketOffset,
+                nextOffset = state.marketNextOffset,
+                loading = state.marketLoading,
+                error = state.marketError,
+                details = state.pluginDetails,
+                detailsLoading = state.pluginDetailsLoading,
+                detailsError = state.pluginDetailsError,
+                readme = state.pluginReadme,
+                readmeLoading = state.pluginReadmeLoading,
+                readmeError = state.pluginReadmeError,
+            ),
+            actions = com.dshandroid.app.ui.chat.PluginMarketActions(
+                onSearch = { q -> vm.loadPluginMarket(query = q, category = null, offset = 0) },
+                onSelectIndex = { url -> vm.loadPluginMarket(indexUrl = url, category = null, offset = 0) },
+                onSelectCategory = { category -> vm.loadPluginMarket(category = category, offset = 0) },
+                onSelectSort = { sort -> vm.loadPluginMarket(sort = sort, offset = 0) },
+                onOpenDetails = { item -> vm.openPluginDetails(item) },
+                onLoadReadme = { name -> vm.loadPluginReadme(name) },
+                onPage = { offset -> vm.loadPluginMarket(offset = offset) },
+                onBack = { vm.closePluginDetail() },
+                onRefresh = { vm.loadPluginMarket(offset = 0, forceRefresh = true) },
+                onDismiss = { marketOpen = false; vm.closePluginDetail() },
+            ),
+        )
+    }
+
+    if (modelSettingsOpen) {
+        com.dshandroid.app.ui.chat.ModelSettingsSheet(
+            snapshot = state.modelSettings,
+            loading = state.modelSettingsLoading,
+            error = state.modelSettingsError,
+            onRefresh = { vm.loadModelSettings() },
+            onDismiss = { modelSettingsOpen = false },
+            editDrafts = state.modelEditDrafts,
+            saving = state.modelSettingsSaving,
+            editError = state.modelSettingsEditError,
+            editNotice = state.modelSettingsEditNotice,
+            discoveredModels = state.discoveredModels,
+            discoveredFor = state.discoveredModelsFor,
+            discoverBusy = state.modelSettingsDiscovering,
+            discoverError = state.modelSettingsDiscoverError,
+            onDiscover = { draft, baseURL, api -> vm.discoverProviderModels(draft, baseURL, api) },
+            onSaveEdit = { draft, keyDraft, clearKey -> vm.saveProviderEdit(draft, keyDraft, clearKey) },
+            onClearDiscovered = { vm.clearDiscoveredModels() },
+            onClearEditFeedback = { vm.clearModelEditFeedback() },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }
