@@ -19,6 +19,8 @@ import com.dshandroid.app.data.ContextDetailAction
 import com.dshandroid.app.data.HandoffPointer
 import com.dshandroid.app.data.contextDetailAction
 import com.dshandroid.app.data.contextTimelineDetailRev
+import com.dshandroid.app.data.MarketItem
+import com.dshandroid.app.data.recentKindSummary
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
 import com.dshandroid.app.data.handoffDeviceLabel
@@ -208,6 +210,31 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 17: read-only plugin market + host/gateway diagnostics
+    val hostDescribe: com.dshandroid.app.data.HostDescribe? = null,
+    val hostDescribeError: String? = null,
+    val gatewayDiagnostics: com.dshandroid.app.data.GatewayDiagnostics? = null,
+    val gatewayDiagnosticsError: String? = null,
+    val hostGatewayLoading: Boolean = false,
+    val marketIndexes: com.dshandroid.app.data.MarketIndexes? = null,
+    val marketIndexUrl: String? = null,
+    val marketIndexTitle: String? = null,
+    val marketItems: List<com.dshandroid.app.data.MarketItem> = emptyList(),
+    val marketCategories: List<com.dshandroid.app.data.MarketCategory> = emptyList(),
+    val marketCategory: String? = null,
+    val marketSort: String = "",
+    val marketQuery: String = "",
+    val marketOffset: Int = 0,
+    val marketNextOffset: Int? = null,
+    val marketFetchedAt: Long? = null,
+    val marketLoading: Boolean = false,
+    val marketError: String? = null,
+    val pluginDetails: com.dshandroid.app.data.PluginDetails? = null,
+    val pluginDetailsLoading: Boolean = false,
+    val pluginDetailsError: String? = null,
+    val pluginReadme: com.dshandroid.app.data.PluginReadme? = null,
+    val pluginReadmeLoading: Boolean = false,
+    val pluginReadmeError: String? = null,
     // spec #20 ticket 15: read-only model settings snapshot
     val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
     val modelSettingsLoading: Boolean = false,
@@ -1249,6 +1276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?.let { com.dshandroid.app.data.parseDshAdminSummary(it) }
                 _state.update { it.copy(relayStatusText = relayText, dshAdminText = dshText) }
                 fetchCrashLogs(c)
+                fetchHostGatewayDiagnostics(c)
             } catch (e: Exception) {
                 _state.update { it.copy(diagLoading = false) }
             }
@@ -1325,6 +1353,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "signal=${entry.signal ?: "—"} exit=${entry.exitCode ?: "—"} attempt=${entry.attempt ?: "—"} " +
                         "frames=${entry.frames.joinToString(",") { frame -> "${frame.file}:${frame.line}:${frame.column}" }}"
                 )
+            }
+            s.hostDescribeError?.let { appendLine("Host describe error: $it") }
+            s.hostDescribe?.let { host ->
+                appendLine("Host: version=${host.version ?: "?"} cwd=${host.cwd ?: "?"} attachedSessions=${host.attachedSessions ?: "?"} home=${host.home ?: "?"} canOpenPath=${host.canOpenPath} metadataOnly=${host.metadataOnly}")
+            }
+            s.gatewayDiagnosticsError?.let { appendLine("Gateway diagnostics error: $it") }
+            s.gatewayDiagnostics?.let { diag ->
+                appendLine("Gateway (/diagnostics): version=${diag.gatewayVersion ?: "?"} protocol=${diag.gatewayProtocol ?: "?"} platform=${diag.gatewayPlatform ?: "?"} node=${diag.gatewayNode ?: "?"} upstream=${diag.upstreamFlavor ?: "?"}")
+                appendLine("Gateway events: mux connected=${diag.muxConnected} reconnects=${diag.muxReconnects} host connected=${diag.hostConnected} reconnects=${diag.hostReconnects}")
+                diag.recentKindSummary()?.let { appendLine("Gateway recent events: $it") }
             }
         }
     }
@@ -2394,6 +2432,152 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- spec #20 ticket 17: plugin market + host/gateway diagnostics ----------
+
+    /**
+     * #17: loads host.describe + gateway /diagnostics into diagnostics state
+     * (called from [refreshDiagnostics]). Each source fails independently
+     * into its own error field; previous values are kept on failure so a
+     * transient error does not blank the section.
+     */
+    private suspend fun fetchHostGatewayDiagnostics(c: GatewayApi) {
+        _state.update { it.copy(hostGatewayLoading = true, hostDescribeError = null, gatewayDiagnosticsError = null) }
+        try {
+            val host = try {
+                c.hostDescribe()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(hostDescribeError = e.message ?: "Host info unavailable") }
+                null
+            }
+            val diag = try {
+                c.gatewayDiagnostics()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(gatewayDiagnosticsError = e.message ?: "Gateway diagnostics unavailable") }
+                null
+            }
+            _state.update {
+                it.copy(
+                    hostDescribe = host ?: it.hostDescribe,
+                    gatewayDiagnostics = diag ?: it.gatewayDiagnostics,
+                    hostGatewayLoading = false,
+                    hostDescribeError = if (host == null) it.hostDescribeError ?: "Host info unavailable" else null,
+                    gatewayDiagnosticsError = if (diag == null) it.gatewayDiagnosticsError ?: "Gateway diagnostics unavailable" else null,
+                )
+            }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(hostGatewayLoading = false) }
+            throw e
+        }
+    }
+
+    /** #17: standalone host/gateway diagnostics reload for the sheet. */
+    fun loadHostGatewayDiagnostics() {
+        val c = client ?: return
+        viewModelScope.launch { fetchHostGatewayDiagnostics(c) }
+    }
+
+    /**
+     * #17: loads the read-only plugin market, mirroring the web client's
+     * search flow: fetch indexes, pick the requested/current/first usable
+     * one, then fetch one page. [sort] "" means auto (relevance with a
+     * query, index order otherwise, as on the web). A page fetched while
+     * browsing keeps the previous `fetchedAt` cursor unless the search,
+     * index, category, or sort changed (callers pass offset 0 then).
+     * Failures land in marketError and keep the previous list visible.
+     */
+    fun loadPluginMarket(
+        query: String = _state.value.marketQuery,
+        indexUrl: String? = _state.value.marketIndexUrl,
+        category: String? = _state.value.marketCategory,
+        sort: String = _state.value.marketSort,
+        offset: Int = 0,
+        forceRefresh: Boolean = false,
+    ) {
+        val c = client ?: return
+        val searching = offset == 0
+        val previous = _state.value
+        val changedSearch = searching && (
+            query != previous.marketQuery || indexUrl != previous.marketIndexUrl ||
+                category != previous.marketCategory || sort != previous.marketSort
+            )
+        _state.update {
+            it.copy(
+                marketLoading = true, marketError = null,
+                marketQuery = query, marketCategory = category, marketSort = sort,
+                marketOffset = offset,
+                marketFetchedAt = if (changedSearch) null else it.marketFetchedAt,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val indexes = withContext(Dispatchers.IO) { c.pluginMarketIndexes() }
+                if (!indexes.available) {
+                    _state.update {
+                        it.copy(
+                            marketIndexes = indexes, marketLoading = false,
+                            marketItems = emptyList(), marketCategories = emptyList(),
+                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
+                        )
+                    }
+                    return@launch
+                }
+                val usable = indexes.indexes.filter { it.code == null }
+                val chosen = usable.firstOrNull { it.url == indexUrl }
+                    ?: usable.firstOrNull { it.url == _state.value.marketIndexUrl }
+                    ?: usable.firstOrNull()
+                if (chosen == null) {
+                    _state.update {
+                        it.copy(
+                            marketIndexes = indexes, marketLoading = false,
+                            marketItems = emptyList(), marketCategories = emptyList(),
+                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
+                        )
+                    }
+                    return@launch
+                }
+                val effectiveSort = sort.takeIf { it.isNotBlank() }
+                    ?: if (query.isNotBlank()) "relevance" else "index"
+                val page = withContext(Dispatchers.IO) {
+                    c.pluginMarket(
+                        indexUrl = chosen.url,
+                        query = query,
+                        category = category,
+                        sort = effectiveSort,
+                        offset = offset,
+                        fetchedAt = if (changedSearch) null else _state.value.marketFetchedAt,
+                        forceRefresh = forceRefresh,
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        marketIndexes = indexes,
+                        marketIndexUrl = chosen.url,
+                        marketIndexTitle = page.indexTitle ?: chosen.title ?: chosen.url,
+                        marketItems = page.items,
+                        marketCategories = page.categories,
+                        marketNextOffset = page.nextOffset,
+                        marketFetchedAt = page.fetchedAt ?: it.marketFetchedAt,
+                        marketLoading = false,
+                        marketError = if (!page.available) {
+                            "Plugin market unavailable${page.code?.let { code -> " ($code)" } ?: ""}."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(marketLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(marketLoading = false, marketError = e.message ?: "Plugin market unavailable") }
+            }
+        }
+    }
+
     // ---------- spec #20 ticket 15: model settings (read-only) ----------
 
     /**
@@ -2616,6 +2800,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 contextDetail = null, contextDetailSessionId = null, contextDetailLoading = false,
                 contextDetailError = null, contextDetailStale = false,
+            )
+        }
+    }
+
+    /** #17: opens one market row's details (read-only); clears any stale README. */
+    fun openPluginDetails(item: MarketItem) = openPluginDetails(item.name, item.version)
+
+    /** #17: opens plugin details by package name/version (read-only). */
+    fun openPluginDetails(name: String, version: String? = null) {
+        val c = client ?: return
+        _state.update {
+            it.copy(
+                pluginDetailsLoading = true, pluginDetailsError = null, pluginDetails = null,
+                pluginReadme = null, pluginReadmeError = null, pluginReadmeLoading = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val details = withContext(Dispatchers.IO) { c.pluginDetails(name, version) }
+                _state.update {
+                    it.copy(
+                        pluginDetailsLoading = false,
+                        pluginDetails = details,
+                        pluginDetailsError = if (details == null) "Plugin details unavailable." else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(pluginDetailsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(pluginDetailsLoading = false, pluginDetailsError = e.message ?: "Plugin details unavailable") }
+            }
+        }
+    }
+
+    /** #17: loads one plugin's README as plain text (display only, never executed). */
+    fun loadPluginReadme(name: String) {
+        val c = client ?: return
+        _state.update { it.copy(pluginReadmeLoading = true, pluginReadmeError = null, pluginReadme = null) }
+        viewModelScope.launch {
+            try {
+                val readme = withContext(Dispatchers.IO) { c.pluginReadme(name) }
+                _state.update { it.copy(pluginReadmeLoading = false, pluginReadme = readme) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(pluginReadmeLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(pluginReadmeLoading = false, pluginReadmeError = e.message ?: "README unavailable") }
+            }
+        }
+    }
+
+    /** #17: leaves the details view, dropping details/README state. */
+    fun closePluginDetail() {
+        _state.update {
+            it.copy(
+                pluginDetails = null, pluginDetailsLoading = false, pluginDetailsError = null,
+                pluginReadme = null, pluginReadmeLoading = false, pluginReadmeError = null,
             )
         }
     }

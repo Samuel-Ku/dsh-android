@@ -362,6 +362,45 @@ interface GatewayApi {
   /** B23: current plugins/state revision token (string or number), or null. */
   suspend fun pluginsRevision(): String?
 
+  // -- spec #20 ticket 17: read-only plugin market + host/gateway diagnostics --
+
+  /**
+   * #17: GET /remote/api/plugins/market/indexes. Read-only catalog browse;
+   * an unavailable result (host without the plugin routes / no indexes)
+   * parses to available=false instead of throwing.
+   */
+  suspend fun pluginMarketIndexes(): MarketIndexes
+
+  /**
+   * #17: GET /remote/api/plugins/market with the web client's params
+   * (q, offset, index, sort, category?, fetchedAt?, refresh?). [sort] is
+   * passed verbatim ("index" | "relevance" | "published" expected).
+   */
+  suspend fun pluginMarket(
+    indexUrl: String,
+    query: String = "",
+    category: String? = null,
+    sort: String = "index",
+    offset: Int = 0,
+    fetchedAt: Long? = null,
+    forceRefresh: Boolean = false,
+  ): MarketPage
+
+  /** #17: GET /remote/api/plugins/details?name=&version=; null when no item. */
+  suspend fun pluginDetails(name: String, version: String? = null): PluginDetails?
+
+  /**
+   * #17: GET /remote/api/plugins/readme?name= as plain text (never executed).
+   * Unavailable variants (no-readme / readme-unavailable) parse to
+   * available=false instead of throwing.
+   */
+  suspend fun pluginReadme(name: String): PluginReadme
+
+  /** #17: host.describe RPC (read-only host metadata); null when unusable. */
+  suspend fun hostDescribe(): HostDescribe?
+
+  /** #17: GET /diagnostics gateway summary; null when the body is unusable. */
+  suspend fun gatewayDiagnostics(): GatewayDiagnostics?
   // -- spec #20 ticket 15 ------------------------------------------------------
 
   /** llm.providers RPC (read-only provider catalog for the model settings sheet). */

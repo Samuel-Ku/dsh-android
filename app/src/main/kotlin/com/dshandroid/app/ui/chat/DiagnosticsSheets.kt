@@ -38,6 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dshandroid.app.data.CrashLogEntry
 import com.dshandroid.app.data.CrashLogs
+import com.dshandroid.app.data.GatewayDiagnostics
+import com.dshandroid.app.data.HostDescribe
+import com.dshandroid.app.data.recentKindSummary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,6 +107,11 @@ fun DiagnosticsSheet(
   crashLogsError: String? = null,
   onSendTestNotification: (() -> Unit)? = null,
   testNotificationFeedback: String? = null,
+  hostDescribe: HostDescribe? = null,
+  hostDescribeError: String? = null,
+  gatewayDiagnostics: GatewayDiagnostics? = null,
+  gatewayDiagnosticsError: String? = null,
+  hostGatewayLoading: Boolean = false,
   onRefresh: () -> Unit,
   onShare: () -> Unit,
   onDismiss: () -> Unit,
@@ -195,6 +203,144 @@ fun DiagnosticsSheet(
             } else {
               items(rows, key = { it.label }, contentType = { "diagnostic" }) { row ->
                 DiagnosticRowItem(row = row)
+              }
+            }
+
+            // Ticket #17: host.describe + gateway /diagnostics rows under the local rows.
+            item(key = "host-gateway-header", contentType = "host-gateway-header") {
+              Text(
+                text = "Host & gateway",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+              )
+            }
+            if (hostGatewayLoading) {
+              item(key = "host-gateway-loading", contentType = "host-gateway-loading") {
+                Text(
+                  text = "Loading host/gateway info…",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+              }
+            }
+            hostDescribeError?.takeIf { it.isNotBlank() }?.let { hostError ->
+              item(key = "host-describe-error", contentType = "host-gateway-error") {
+                Text(
+                  text = "Host info unavailable: $hostError",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+              }
+            }
+            gatewayDiagnosticsError?.takeIf { it.isNotBlank() }?.let { gatewayError ->
+              item(key = "gateway-diag-error", contentType = "host-gateway-error") {
+                Text(
+                  text = "Gateway diagnostics unavailable: $gatewayError",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+              }
+            }
+            if (hostDescribe == null && gatewayDiagnostics == null && !hostGatewayLoading &&
+              hostDescribeError.isNullOrBlank() && gatewayDiagnosticsError.isNullOrBlank()
+            ) {
+              item(key = "host-gateway-unavailable", contentType = "host-gateway-unavailable") {
+                Text(
+                  text = "Host/gateway info unavailable — pull refresh.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+              }
+            }
+            hostDescribe?.let { host ->
+              item(key = "host-version", contentType = "host-gateway-row") {
+                DiagnosticRowItem(DiagRow("Host version", host.version ?: "—", host.version != null))
+              }
+              item(key = "host-cwd", contentType = "host-gateway-row") {
+                DiagnosticRowItem(DiagRow("Host cwd", host.cwd ?: "—", null))
+              }
+              item(key = "host-sessions", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow("Attached sessions (host)", host.attachedSessions?.toString() ?: "—", null),
+                )
+              }
+              host.home?.let { home ->
+                item(key = "host-home", contentType = "host-gateway-row") {
+                  DiagnosticRowItem(DiagRow("Host home", home, null))
+                }
+              }
+              if (host.canOpenPath != null || host.metadataOnly != null) {
+                item(key = "host-open-path", contentType = "host-gateway-row") {
+                  DiagnosticRowItem(
+                    DiagRow(
+                      "Host open-path · metadata-only",
+                      "${host.canOpenPath ?: "—"} · ${host.metadataOnly ?: "—"}",
+                      null,
+                    ),
+                  )
+                }
+              }
+            }
+            gatewayDiagnostics?.let { diag ->
+              item(key = "gateway-version-diag", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow("Gateway version (diag)", diag.gatewayVersion ?: "—", diag.gatewayVersion != null),
+                )
+              }
+              val runtime = listOfNotNull(
+                diag.gatewayProtocol?.let { "protocol $it" },
+                diag.gatewayPlatform,
+                diag.gatewayNode?.let { "node $it" },
+              ).joinToString(" · ")
+              if (runtime.isNotBlank()) {
+                item(key = "gateway-runtime", contentType = "host-gateway-row") {
+                  DiagnosticRowItem(DiagRow("Gateway runtime", runtime, null))
+                }
+              }
+              item(key = "gateway-upstream", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow(
+                    "Upstream flavor",
+                    diag.upstreamFlavor ?: "—",
+                    diag.upstreamFlavor != null,
+                  ),
+                )
+              }
+              item(key = "gateway-mux", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow(
+                    "Mux reconnects",
+                    buildString {
+                      append(diag.muxReconnects?.toString() ?: "—")
+                      diag.muxConnected?.let { append(" · connected=$it") }
+                      diag.muxLastError?.takeIf { e -> e.isNotBlank() }?.let { append(" · $it") }
+                    },
+                    diag.muxConnected,
+                  ),
+                )
+              }
+              item(key = "gateway-host-reconnects", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow(
+                    "Host reconnects",
+                    buildString {
+                      append(diag.hostReconnects?.toString() ?: "—")
+                      diag.hostConnected?.let { append(" · connected=$it") }
+                      diag.hostLastError?.takeIf { e -> e.isNotBlank() }?.let { append(" · $it") }
+                    },
+                    diag.hostConnected,
+                  ),
+                )
+              }
+              item(key = "gateway-recent", contentType = "host-gateway-row") {
+                DiagnosticRowItem(
+                  DiagRow("Recent gateway events", diag.recentKindSummary() ?: "—", null),
+                )
               }
             }
 
