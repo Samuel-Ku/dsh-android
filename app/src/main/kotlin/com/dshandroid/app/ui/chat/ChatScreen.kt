@@ -553,7 +553,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 },
             )
         }
-        var eZone by remember(task?.id) { mutableStateOf(task?.timeZone ?: java.time.ZoneId.systemDefault().id) }
+        var eZone by remember(task?.id) { mutableStateOf(task?.timeZone ?: java.util.TimeZone.getDefault().id) }
         var eWeekdays by remember(task?.id) { mutableStateOf(task?.weekdays?.joinToString(",") ?: "") }
         var eDest by remember(task?.id) { mutableStateOf(task?.targetKind ?: "new_once") }
         var eSessionId by remember(task?.id) { mutableStateOf(task?.targetSessionId ?: "") }

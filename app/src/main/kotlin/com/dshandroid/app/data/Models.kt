@@ -835,14 +835,16 @@ fun parseSchedulePage(value: JsonElement?): SchedulePage {
  *
  * Kinds: after/every (seconds), rrule, at (RFC3339-with-offset string, or
  * local date+time with IANA zone), cron, daily, weekly. Zone validation via
- * java.time.ZoneId — note: java.time needs API 26+ on Android; failures of
- * any kind (incl. missing class on API 24-25) map to the same
- * IllegalArgumentException so old devices degrade instead of crashing.
+ * java.util.TimeZone available IDs (API 24-safe; java.time needs API 26+ on Android).
  */
 object ScheduleTiming {
   private val OFFSET_REGEX = Regex(".*(Z|[+-]\\d\\d:\\d\\d)\$", RegexOption.IGNORE_CASE)
   private val LOCAL_AT_REGEX = Regex("^(\\d{4}-\\d\\d-\\d\\d)[T ](\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d{1,3})?)?)\$")
   private val HHMM_REGEX = Regex("^\\d\\d:\\d\\d\$")
+
+  private val AVAILABLE_ZONE_IDS: Set<String> by lazy { java.util.TimeZone.getAvailableIDs().toSet() }
+  private val OFFSET_ZONE_REGEX = Regex("^([+-]\\d{2}:\\d{2})$")
+  private val GMT_OFFSET_REGEX = Regex("^GMT([+-]\\d{1,2}(:\\d{2})?)$")
 
   fun build(kind: String, timingValue: String, zone: String, weekdaysRaw: String): JsonObject {
     val value = timingValue.trim()
@@ -932,11 +934,11 @@ object ScheduleTiming {
 
   private fun requireZone(zone: String) {
     if (zone.isEmpty()) throw IllegalArgumentException("Enter an IANA time zone.")
-    try {
-      java.time.ZoneId.of(zone)
-    } catch (_: Throwable) {
-      throw IllegalArgumentException("Unrecognized IANA time zone.")
-    }
+    // Offset forms that ZoneId accepts but the TimeZone ID list may not carry.
+    // Legacy TimeZone IDs (e.g. EST) pass this client check; the host is the
+    // final validator (recorded Step 6 deviation in the blueprint audit trail).
+    if (zone == "Z" || OFFSET_ZONE_REGEX.matches(zone) || GMT_OFFSET_REGEX.matches(zone)) return
+    if (zone !in AVAILABLE_ZONE_IDS) throw IllegalArgumentException("Unrecognized IANA time zone.")
   }
 }
 

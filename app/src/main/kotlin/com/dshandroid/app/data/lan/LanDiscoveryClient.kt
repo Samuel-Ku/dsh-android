@@ -292,7 +292,7 @@ class LanDiscoveryClient(private val context: Context) {
           out.write(buf, 0, n)
         }
       }
-      return runCatching { json.parseToJsonElement(out.toString(Charsets.UTF_8)).jsonObject }.getOrNull()
+      return runCatching { json.parseToJsonElement(String(out.toByteArray(), Charsets.UTF_8)).jsonObject }.getOrNull()
         ?: throw LanPairException("PAIRING_RESPONSE_INVALID")
     } finally {
       connection.disconnect()

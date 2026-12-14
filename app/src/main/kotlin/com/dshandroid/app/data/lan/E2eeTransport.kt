@@ -15,7 +15,6 @@ import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.CertificateParsingException
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import javax.net.ssl.SNIHostName
@@ -93,6 +92,47 @@ object E2eeValidator {
   fun fingerprint(certDer: ByteArray): String = lanHex(lanSha256(certDer))
 
   /**
+   * Standard Base64 decode with java.util.Base64 basic-decoder semantics,
+   * API 24-safe (java.util.Base64 needs API 26+ on Android). Unpadded final
+   * groups accepted; when padding is present it must be canonical (total
+   * length a multiple of 4 with the exact pad count); whitespace and
+   * invalid characters rejected; non-zero trailing bits are ignored like
+   * the JDK decoder. Throws [IllegalArgumentException].
+   */
+  internal fun decodeBase64Basic(s: String): ByteArray {
+    val values = IntArray(128) { -1 }
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    for (i in alphabet.indices) values[alphabet[i].code] = i
+    var padding = 0
+    for (c in s) {
+      if (c == '=') padding++ else if (padding > 0) throw IllegalArgumentException("bad base64 padding")
+    }
+    if (padding > 2) throw IllegalArgumentException("bad base64 padding")
+    val coreLength = s.length - padding
+    if (coreLength % 4 == 1) throw IllegalArgumentException("bad base64 length")
+    if (padding > 0) {
+      val expected = (4 - coreLength % 4) % 4
+      if (s.length % 4 != 0 || padding != expected) throw IllegalArgumentException("bad base64 padding")
+    }
+    val out = ByteArray(coreLength * 6 / 8)
+    var acc = 0
+    var accBits = 0
+    var outPos = 0
+    for (i in 0 until coreLength) {
+      val c = s[i]
+      val v = if (c.code < 128) values[c.code] else -1
+      if (v < 0) throw IllegalArgumentException("bad base64 char")
+      acc = (acc shl 6) or v
+      accBits += 6
+      if (accBits >= 8) {
+        accBits -= 8
+        out[outPos++] = (acc shr accBits).toByte()
+      }
+    }
+    return out
+  }
+
+  /**
    * Validates [cfg] fully (without any network): URL shape, route token,
    * and — encrypted mode only — pin format, certificate parseability/size,
    * fingerprint match, validity window, and SAN dNS == [NAME].
@@ -122,7 +162,7 @@ object E2eeValidator {
     val pin = cfg.fingerprint
     if (!PIN_REGEX.matches(pin)) return "INVALID_E2EE_PAIRING"
     val der = try {
-      Base64.getDecoder().decode(cfg.certBase64)
+      decodeBase64Basic(cfg.certBase64)
     } catch (_: Exception) {
       return "INVALID_E2EE_PAIRING"
     }

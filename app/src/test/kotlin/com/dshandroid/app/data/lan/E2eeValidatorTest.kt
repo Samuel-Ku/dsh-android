@@ -139,6 +139,28 @@ class E2eeValidatorTest {
     assertEquals("127.0.0.1", addrs[0].hostAddress)
   }
 
+  @Test fun decodeBase64BasicVectors() {
+    assertEquals("Man", String(E2eeValidator.decodeBase64Basic("TWFu"), Charsets.US_ASCII))
+    assertEquals("Ma", String(E2eeValidator.decodeBase64Basic("TWE="), Charsets.US_ASCII))
+    assertEquals("M", String(E2eeValidator.decodeBase64Basic("TQ=="), Charsets.US_ASCII))
+    assertEquals("Ma", String(E2eeValidator.decodeBase64Basic("TWE"), Charsets.US_ASCII))
+    assertEquals("", String(E2eeValidator.decodeBase64Basic(""), Charsets.US_ASCII))
+  }
+
+  @Test fun decodeBase64BasicRejectsInvalid() {
+    // Padding placement must be canonical (java.util.Base64 basic semantics);
+    // non-zero trailing bits are accepted like the JDK decoder ("AB" -> 0x00).
+    assertEquals(0, E2eeValidator.decodeBase64Basic("AB")[0].toInt())
+    for (bad in listOf("TWFu ", "TW Fu", "TW=u", "TQ===", "TQ=", "TWE==", "TWFu=", "A", "TWF*")) {
+      try {
+        E2eeValidator.decodeBase64Basic(bad)
+        org.junit.Assert.fail("expected rejection for <" + bad + ">")
+      } catch (_: IllegalArgumentException) {
+        // expected
+      }
+    }
+  }
+
   private companion object {
     // Self-signed EC fixtures generated with keytool:
     // GOOD: CN+SAN dsh-remote-e2ee.local, validity 2026→2036.

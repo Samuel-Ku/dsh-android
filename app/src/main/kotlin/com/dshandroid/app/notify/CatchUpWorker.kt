@@ -1,13 +1,16 @@
 package com.dshandroid.app.notify
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.app.PendingIntent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -101,7 +104,12 @@ class CatchUpWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(if (intoPeak) 8811 else 8812, note) }
+        // Inline permission guard (lint-recognized; mirrors RemoteNotifyService.canNotify).
+        val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+          ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (notificationGranted) {
+          runCatching { NotificationManagerCompat.from(ctx).notify(if (intoPeak) 8811 else 8812, note) }
+        }
     }
 
     companion object {

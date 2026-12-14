@@ -6,8 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Persists per-profile relay configs in `dir/relays.json`:
@@ -102,10 +100,11 @@ class RelayStore(private val dir: File) {
     }.toString()
     val tmp = File(dir, file.name + ".tmp")
     tmp.writeText(content)
-    try {
-      Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } catch (_: Exception) {
-      Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    // Same-directory rename (API 24-safe, unlike java.nio.file.Files.move);
+    // copy fallback only — never delete the target before a replacement copy succeeds.
+    if (!tmp.renameTo(file)) {
+      tmp.copyTo(file, overwrite = true)
+      tmp.delete()
     }
   }
 }

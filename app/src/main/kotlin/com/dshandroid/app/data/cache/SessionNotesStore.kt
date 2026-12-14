@@ -85,10 +85,11 @@ class SessionNotesStore(private val dir: File) {
       }.toString()
       val tmp = File(dir, file.name + ".tmp")
       tmp.writeText(content)
-      // Same-directory rename (API 24-safe, unlike java.nio.file.Files.move).
+      // Same-directory rename (API 24-safe, unlike java.nio.file.Files.move);
+      // copy fallback only — never delete the target before a replacement copy succeeds.
       if (!tmp.renameTo(file)) {
-        file.delete()
-        tmp.renameTo(file)
+        tmp.copyTo(file, overwrite = true)
+        tmp.delete()
       }
     } catch (_: Exception) {
       // Swallowed: notes failures must never crash the caller.

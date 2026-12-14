@@ -619,6 +619,11 @@ class ModelsTest {
     val fw = ScheduleTiming.build("weekly", "09:00:00", "UTC", "2，4")
     assertEquals(2, ((fw["weekly"] as JsonObject)["weekdays"] as kotlinx.serialization.json.JsonArray).size)
 
+    // Offset zone forms pass client validation (host remains final validator).
+    assertEquals("08:15:00", prim(ScheduleTiming.build("daily", "08:15", "+02:00", "")["daily"] as JsonObject, "time")?.content)
+    assertEquals("08:15:00", prim(ScheduleTiming.build("daily", "08:15", "Z", "")["daily"] as JsonObject, "time")?.content)
+    assertEquals("08:15:00", prim(ScheduleTiming.build("daily", "08:15", "GMT+02:00", "")["daily"] as JsonObject, "time")?.content)
+
     assertIae("Unrecognized IANA time zone") { ScheduleTiming.build("cron", "0 2 * * *", "Mars/Olympus", "") }
     assertIae("Enter an IANA time zone") { ScheduleTiming.build("daily", "08:15", "", "") }
     assertIae("distinct weekday") { ScheduleTiming.build("weekly", "09:00", "UTC", "1,1") }

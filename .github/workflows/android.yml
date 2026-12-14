@@ -23,3 +23,5 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
       - name: Unit tests + debug APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+      - name: Lint
+        run: ./gradlew :app:lintDebug --console=plain
