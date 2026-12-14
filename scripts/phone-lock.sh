@@ -14,6 +14,9 @@ set -u
 
 LOCK_DIR="${PHONE_QA_LOCK_DIR:-/home/stealth/.dsh-tmp/opencode/phone-qa.lock.d}"
 OWNER_FILE="$LOCK_DIR/owner.txt"
+HEARTBEAT_DIR="${PHONE_QA_DIR:-/home/stealth/.dsh-tmp/opencode/phone-qa}"
+# This side's identity for heartbeat files (factory side: slukhayka-factory).
+AGENT="${PHONE_AGENT:-dsh-android-qa}"
 TTL="${PHONE_LOCK_TTL_SEC:-1200}"
 DEVICE_SERIAL="${QA_DEVICE:-2e7073f4}"
 ADB="${ADB:-adb -s $DEVICE_SERIAL}"
@@ -37,12 +40,24 @@ is_stale() {
 
 datetime_now() { date +%s; }
 
+write_heartbeat() {
+  # Bilateral presence signal in the shared tmp dir (factory drops
+  # slukhayka-factory.heartbeat the same way). Token + epoch + note.
+  mkdir -p "$HEARTBEAT_DIR" 2>/dev/null || true
+  printf '%s\n%s\n%s\n' "${1:-}" "$(now_s)" "${2:-}" > "$HEARTBEAT_DIR/$AGENT.heartbeat" 2>/dev/null || true
+}
+
+clear_heartbeat() {
+  rm -f "$HEARTBEAT_DIR/$AGENT.heartbeat" 2>/dev/null || true
+}
+
 try_acquire() {
   local name="${1:-unknown}" token ts existing_ts
   token="${name}-$$-$(date +%s)-${RANDOM}"
   if mkdir "$LOCK_DIR" 2>/dev/null; then
     ts=$(now_s)
     printf '%s\n%s\n%s\n' "$token" "$ts" "$name" > "$OWNER_FILE"
+    write_heartbeat "$token" "acquired by $name"
     echo "$token"
     return 0
   fi
@@ -55,6 +70,7 @@ try_acquire() {
     if mkdir "$LOCK_DIR" 2>/dev/null; then
       ts=$(now_s)
       printf '%s\n%s\n%s\n' "$token" "$ts" "$name" > "$OWNER_FILE"
+      write_heartbeat "$token" "acquired by $name (stole stale lock)"
       echo "$token"
       return 0
     fi
@@ -89,6 +105,18 @@ cmd_status() {
   if pgrep -f "sdlc.py exec-action" >/dev/null 2>&1; then
     echo "SIGNAL factory exec-action running"
   fi
+  # Bilateral heartbeat files written by either side.
+  if [ -d "$HEARTBEAT_DIR" ]; then
+    local hb hb_ts hb_age
+    for hb in "$HEARTBEAT_DIR"/*.heartbeat; do
+      [ -f "$hb" ] || continue
+      hb_ts=$(sed -n '2p' "$hb" 2>/dev/null)
+      if [ -n "$hb_ts" ]; then
+        hb_age=$(( $(now_s) - hb_ts ))
+        echo "HEARTBEAT $(basename "$hb" .heartbeat) age=${hb_age}s note=$(sed -n '3p' "$hb" 2>/dev/null)"
+      fi
+    done
+  fi
 }
 
 case "${1:-status}" in
@@ -101,6 +129,7 @@ case "${1:-status}" in
     token=$(echo "$owner" | awk '{print $1}')
     if [ "$token" = "$want" ]; then
       rm -rf "$LOCK_DIR"
+      clear_heartbeat
       echo "released"
     else
       echo "release refused: token mismatch" >&2
@@ -114,6 +143,7 @@ case "${1:-status}" in
     name=$(echo "$owner" | awk '{print $3}')
     if [ "$token" = "$want" ]; then
       printf '%s\n%s\n%s\n' "$token" "$(now_s)" "$name" > "$OWNER_FILE"
+      write_heartbeat "$token" "holding ($name)"
       echo "heartbeat ok"
     else
       echo "heartbeat refused: token mismatch" >&2
