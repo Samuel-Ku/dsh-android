@@ -512,3 +512,12 @@ S9–S15 між собою паралельні лише в непересічн
   хост тримає `changes.summary` лише в пам'яті живої сесії (старі сесії →
   коректний 404), свіжих `workspace/changes` на хості не було. Context
   detail 404 → issue #23 (gateway routing, не клієнт).
+- 2026-12-14: S2 SupportController (`refactor/vm-support-controller`, draft PR):
+  diagnostics/crash/test-notification/feedback/doctor/boards/cost/preflight+
+  plugins/market+host-gateway діагностика перенесено 1:1 у SupportController
+  (власний StateFlow<SupportSection>, VM facade combine; clientProvider-lambda;
+  діагностичний снапшот — facade). Market увімкнено в Support понад таблицю
+  (план писався до spec #20; домен plugins). Smoke на телефоні: Diagnostics +
+  test notification, Doctor, Feedback render, Boards/Cost (host unavailable
+  тексти), Preflight sheet+list — PASS; Run preflight: хост 409 read-only
+  (curl-підтверджено), error-банер не захоплено скролом шита — частково.
