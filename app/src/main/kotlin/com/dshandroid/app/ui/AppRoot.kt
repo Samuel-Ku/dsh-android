@@ -366,9 +366,24 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 },
                 actions = {
                     // Topbar intentionally minimal: attention (◉), refresh (↻)
-                    // and settings (⚙) live in the drawer — refresh is also
-                    // pull-to-refresh on the list below.
+                    // and settings (⚙) live in the drawer / bottom bar —
+                    // refresh is also pull-to-refresh on the list below.
                     TextButton(onClick = { createOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_new)) }
+                },
+            )
+        },
+        bottomBar = {
+            com.dshandroid.app.ui.chat.BottomNavBar(
+                selected = com.dshandroid.app.ui.chat.BottomNavDest.SESSIONS,
+                pendingAttention = attentionCount,
+                onSelect = { dest ->
+                    when (dest) {
+                        com.dshandroid.app.ui.chat.BottomNavDest.SESSIONS -> vm.refreshSessions()
+                        com.dshandroid.app.ui.chat.BottomNavDest.FILES -> vm.openBrowser()
+                        com.dshandroid.app.ui.chat.BottomNavDest.ATTENTION -> attentionOpen = true
+                        com.dshandroid.app.ui.chat.BottomNavDest.PLUGINS -> { vm.loadPlugins(); preflightOpen = true }
+                        com.dshandroid.app.ui.chat.BottomNavDest.SETTINGS -> disconnectConfirm = true
+                    }
                 },
             )
         },
@@ -796,6 +811,36 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             onRefresh = { boardsWorkspaceId?.let { vm.loadBoards(it) } },
             onOpenSession = { sid -> boardsOpen = false; vm.openSession(sid) },
             onDismiss = { boardsOpen = false },
+        )
+    }
+    if (state.browserOpen) {
+        com.dshandroid.app.ui.chat.FileBrowserLite(
+            entries = state.browserEntries,
+            currentPath = state.browserPath,
+            loading = state.browserLoading,
+            error = state.browserError,
+            onOpenDir = { vm.loadBrowser(it.path) },
+            // No composer on the home screen: tapping a file previews it.
+            onPickFile = { entry -> vm.loadBrowserPreview(entry.path) },
+            onNavigateUp = {
+                val parent = state.browserPath.trimEnd('/', '\\').substringBeforeLast('/', "").ifBlank { "/" }
+                vm.loadBrowser(parent)
+            },
+            onClose = { vm.closeBrowser() },
+            onCreateFolder = { name -> vm.createBrowserFolder(name) },
+            onPreviewFile = { entry -> vm.loadBrowserPreview(entry.path) },
+        )
+    }
+    if (state.browserPreview != null || state.browserPreviewLoading || state.browserPreviewError != null) {
+        val preview = state.browserPreview
+        com.dshandroid.app.ui.chat.FsPreviewSheet(
+            name = preview?.name ?: "Preview",
+            content = preview?.content.orEmpty(),
+            sizeBytes = preview?.size,
+            loading = state.browserPreviewLoading,
+            error = state.browserPreviewError,
+            onSave = preview?.let { p -> { vm.downloadBrowserFile(p.path, p.name) } },
+            onDismiss = { vm.clearBrowserPreview() },
         )
     }
     if (doctorOpen) {

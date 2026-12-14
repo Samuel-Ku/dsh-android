@@ -103,6 +103,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var costOpen by remember { mutableStateOf(false) }
     var boardsOpen by remember { mutableStateOf(false) }
     var boardsWorkspaceId by remember(sessionId) { mutableStateOf<String?>(null) }
+    var navAttentionOpen by remember { mutableStateOf(false) }
+    var navPluginsOpen by remember { mutableStateOf(false) }
+    var navSettingsOpen by remember { mutableStateOf(false) }
     var explainApproval by remember { mutableStateOf<com.dshandroid.app.data.RealtimeFrame.ApprovalRequested?>(null) }
     var revertAskOpen by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -183,6 +186,21 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                                 boardsOpen = true
                             })
                         }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            BottomNavBar(
+                selected = BottomNavDest.SESSIONS,
+                pendingAttention = state.pendingApprovals.size + state.pendingQuestions.size,
+                onSelect = { dest ->
+                    when (dest) {
+                        BottomNavDest.SESSIONS -> onBack()
+                        BottomNavDest.FILES -> vm.openBrowser()
+                        BottomNavDest.ATTENTION -> navAttentionOpen = true
+                        BottomNavDest.PLUGINS -> { vm.loadPlugins(); navPluginsOpen = true }
+                        BottomNavDest.SETTINGS -> navSettingsOpen = true
                     }
                 },
             )
@@ -781,6 +799,53 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { explainApproval = null }) { Text("Cancel") } },
         )
+    }
+
+    // ---------- bottom-nav sheets ----------
+    if (navAttentionOpen) {
+        AttentionInboxSheet(
+            inbox = vm.attentionInbox(),
+            onOpenSession = { sid -> navAttentionOpen = false; vm.openSession(sid); navAttentionOpen = false },
+            onDismiss = { navAttentionOpen = false },
+        )
+    }
+    if (navPluginsOpen) {
+        PluginsPreflightSheet(
+            plugins = state.plugins,
+            plan = state.pluginsPreflightPlan,
+            loading = state.preflightLoading,
+            error = state.preflightError,
+            onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
+            onDismiss = { navPluginsOpen = false; vm.clearPreflight() },
+        )
+    }
+    if (navSettingsOpen) {
+        AlertDialog(
+            onDismissRequest = { navSettingsOpen = false },
+            title = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.settings_title)) },
+            text = {
+                Column {
+                    val p = state.notifyPrefs
+                    ChatPrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_approvals), p.approvals) { vm.setNotifyPrefs(p.copy(approvals = it)) }
+                    ChatPrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_questions), p.questions) { vm.setNotifyPrefs(p.copy(questions = it)) }
+                    ChatPrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_task_done), p.taskDone) { vm.setNotifyPrefs(p.copy(taskDone = it)) }
+                    ChatPrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_silence_fg), p.suppressWhenForeground) { vm.setNotifyPrefs(p.copy(suppressWhenForeground = it)) }
+                    ChatPrefRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.pref_peaks), p.peaks) { vm.setNotifyPrefs(p.copy(peaks = it)) }
+                    val cp = state.composerPrefs
+                    ChatPrefRow("Enter sends message", cp.enterToSend) { vm.setComposerPrefs(cp.copy(enterToSend = it)) }
+                    ChatPrefRow("Hide tool calls", cp.hideToolCalls) { vm.setComposerPrefs(cp.copy(hideToolCalls = it)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { navSettingsOpen = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+private fun ChatPrefRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
