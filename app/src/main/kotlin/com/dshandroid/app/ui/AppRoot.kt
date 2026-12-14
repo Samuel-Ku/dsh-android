@@ -227,6 +227,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var feedbackOpen by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var preflightOpen by remember { mutableStateOf(false) }
+    var modelSettingsOpen by remember { mutableStateOf(false) }
     val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val drawerScope = rememberCoroutineScope()
     val attentionCount = remember(state.pendingApprovals, state.pendingQuestions) {
@@ -580,6 +581,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
                     TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadModelSettings(); modelSettingsOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.models_providers_btn)) }
                     Text(
                         androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
@@ -888,6 +890,15 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             error = state.preflightError,
             onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
             onDismiss = { preflightOpen = false; vm.clearPreflight() },
+        )
+    }
+    if (modelSettingsOpen) {
+        com.dshandroid.app.ui.chat.ModelSettingsSheet(
+            snapshot = state.modelSettings,
+            loading = state.modelSettingsLoading,
+            error = state.modelSettingsError,
+            onRefresh = { vm.loadModelSettings() },
+            onDismiss = { modelSettingsOpen = false },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }

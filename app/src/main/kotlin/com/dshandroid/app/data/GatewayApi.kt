@@ -361,4 +361,19 @@ interface GatewayApi {
 
   /** B23: current plugins/state revision token (string or number), or null. */
   suspend fun pluginsRevision(): String?
+
+  // -- spec #20 ticket 15 ------------------------------------------------------
+
+  /** llm.providers RPC (read-only provider catalog for the model settings sheet). */
+  suspend fun llmProviders(): List<LlmProvider>
+
+  /** settings.describe RPC (namespaces with effective values + revisions). Read-only. */
+  suspend fun settingsDescribe(): SettingsDescribe
+
+  /**
+   * credentials.describe RPC for [refs]: ref -> presence only (configured
+   * flag). Credential values are never requested or returned here; empty or
+   * blank ref lists return an empty map without an RPC.
+   */
+  suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean>
 }

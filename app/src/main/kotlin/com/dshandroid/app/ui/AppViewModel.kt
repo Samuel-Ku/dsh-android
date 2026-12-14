@@ -201,6 +201,10 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 15: read-only model settings snapshot
+    val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
+    val modelSettingsLoading: Boolean = false,
+    val modelSettingsError: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -2361,6 +2365,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sessionNotesStore.save(sessionId, text)
             val note = sessionNotesStore.load(sessionId)
             _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
+        }
+    }
+
+    // ---------- spec #20 ticket 15: model settings (read-only) ----------
+
+    /**
+     * Loads the read-only Models & providers snapshot: llm.providers +
+     * settings.describe in parallel, then a credentials.describe presence
+     * probe for the derived refs only. Credential values are never
+     * requested; presence booleans are joined into sanitized rows.
+     *
+     * Degradation: a failed primary read surfaces an error and keeps any
+     * previous snapshot; a failed presence probe degrades every row's
+     * credential state to unknown instead of failing the whole sheet.
+     * Read-only slice — no mutate/credentials.set/unset/discover calls.
+     */
+    fun loadModelSettings() {
+        val c = client ?: return
+        if (_state.value.modelSettingsLoading) return
+        _state.update { it.copy(modelSettingsLoading = true, modelSettingsError = null) }
+        viewModelScope.launch {
+            try {
+                val (providers, settings) = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val providersDeferred = async { c.llmProviders() }
+                        val settingsDeferred = async { c.settingsDescribe() }
+                        providersDeferred.await() to settingsDeferred.await()
+                    }
+                }
+                val refs = com.dshandroid.app.data.modelSettingsRefs(providers, settings)
+                val credentialsPresent: Map<String, Boolean>? = try {
+                    if (refs.isEmpty()) emptyMap()
+                    else withContext(Dispatchers.IO) { c.credentialsDescribe(refs) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // presence unknown; rows still render (per-row degrade)
+                }
+                val snapshot = com.dshandroid.app.data.buildModelSettingsSnapshot(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                _state.update { it.copy(modelSettings = snapshot, modelSettingsLoading = false) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(modelSettingsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        modelSettingsLoading = false,
+                        modelSettingsError = e.message ?: "Model settings unavailable",
+                    )
+                }
+            }
         }
     }
 

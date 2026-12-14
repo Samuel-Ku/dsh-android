@@ -47,6 +47,8 @@
     <string name="sheet_schedules">Розклади хоста</string>
     <string name="sheet_turn_changes">Зміни ходу</string>
     <string name="common_loading">Завантаження…</string>
+    <string name="sheet_models_providers">Моделі та провайдери</string>
+    <string name="models_providers_btn">Моделі та провайдери…</string>
     <string name="admin_relay_status">Статус relay</string>
     <string name="admin_dsh_info">Хост DSH</string>
 </resources>
