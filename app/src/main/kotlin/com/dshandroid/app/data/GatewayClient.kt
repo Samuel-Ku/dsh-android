@@ -475,7 +475,10 @@ class GatewayClient(
 
   /** Builds a GatewayException from an HTTP error body ({error} when present). */
   private fun httpError(what: String, status: Int, body: String): GatewayException {
-    val serverError = runCatching { json.parseToJsonElement(body).jsonObject.str("error") }.getOrNull()
+    // Reference endpoints answer errors as {error} (fs/*) or {message}
+    // (/remote/api/plugins/*); surface whichever the server sent.
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    val serverError = obj?.str("error") ?: obj?.str("message") ?: obj?.str("code")
     return GatewayException(
       code = serverError,
       httpStatus = status,

@@ -729,9 +729,9 @@ fun parseSessionCost(el: JsonElement?): SessionCostInsights {
   )
 }
 
-/** "$0.42" / "—" formatting for cost metrics. */
+/** "$0.42" / "—" formatting for cost metrics (US decimal point, locale-independent). */
 fun formatUsd(value: Double?): String =
-  if (value == null) "—" else "$${"%.2f".format(value)}"
+  if (value == null) "—" else "$${"%.2f".format(java.util.Locale.US, value)}"
 
 // ---------------------------------------------------------------------------
 // B23: plugins preflight plan

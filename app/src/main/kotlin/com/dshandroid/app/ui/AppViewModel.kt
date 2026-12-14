@@ -2047,15 +2047,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         _state.update { it.copy(tasksLoading = true, tasksError = null) }
         viewModelScope.launch {
-            val board = runCatching { withContext(Dispatchers.IO) { c.taskBoard(workspaceId) } }.getOrNull()
-            val teams = runCatching { withContext(Dispatchers.IO) { c.teamsBoard(workspaceId) } }.getOrNull()
+            val boardResult = runCatching { withContext(Dispatchers.IO) { c.taskBoard(workspaceId) } }
+            val teamsResult = runCatching { withContext(Dispatchers.IO) { c.teamsBoard(workspaceId) } }
+            val board = boardResult.getOrNull()
+            val teams = teamsResult.getOrNull()
+            val failureDetail = boardResult.exceptionOrNull()?.message
+                ?: teamsResult.exceptionOrNull()?.message
             _state.update {
                 it.copy(
                     tasksLoading = false,
                     taskBoard = board,
                     teamsBoard = teams,
                     tasksError = when {
-                        board == null && teams == null -> "Boards unavailable on this host."
+                        board == null && teams == null ->
+                            "Boards unavailable on this host." +
+                                (failureDetail?.let { " ($it)" } ?: "")
                         board != null && !board.available && teams != null && !teams.available ->
                             "No compatible board service on this host (check plugin diagnostics)."
                         else -> null
