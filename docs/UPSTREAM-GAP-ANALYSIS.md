@@ -79,6 +79,9 @@ operation — як у веб), events.mux/host + poll, ws-ticket.
 
 ## 5. Свідомі межі (не прогалини, рішення зафіксовано раніше)
 
+- **B25 «always allow»** — окрема upstream-спека: `docs/B25-UPSTREAM-SPEC.md`
+  (issue #22). Аж ніяк не мобільна задача без підтримки хоста.
+
 - Admin write-дії gateway (token rotate, device-keys, upstream switch, relay
   bind/enroll) — desktop-side. Виняток під питанням — `credentials.set/unset`
   у задачі #16: веб робить це client-авторизованим RPC; рішення за власником у PR.

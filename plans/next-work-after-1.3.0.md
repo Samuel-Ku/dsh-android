@@ -495,3 +495,9 @@ S9–S15 між собою паралельні лише в непересічн
 - 2026-12-14: `/to-spec` → `docs/SPEC-UPSTREAM-GAPS.md`, issue #20
   (ready-for-agent). Шов тестування: існуючий GatewayApi (один шов), як у
   SPEC-POLISH; S9–S15 трекають цей спек.
+- 2026-12-14: mutation S6 task 2 — zone-валідація через `java.util.TimeZone`
+  IDs + offset-форми (`Z`, `±HH:MM`, `GMT±H[:MM]`) замість SDK_INT-gated
+  `ZoneId.of`: зберігає JVM-тестову семантику без `@SuppressLint`, legacy
+  TimeZone IDs (EST тощо) проходять клієнтську перевірку — хост лишається
+  фінальним валідатором. S6 і S0 виконано одним заходом `/implement`
+  (два коміти: спершу docs/S0, потім код S6), lint 0 errors, 367 тестів.
