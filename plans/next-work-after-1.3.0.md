@@ -552,7 +552,20 @@ S9–S15 між собою паралельні лише в непересічн
   у facade і викликає контролера. Support/Chat читають клієнта через
   провайдери на `connection.client` (явні типи властивостей розривають цикл
   інференсу). Disconnect: reset усіх секцій через колбеки (семантика
-  колишнього `_state.value = AppUiState()`). Smoke: cold start Default,
+  колишнього `_state.value = AppUiState()`).
+- 2026-12-14: S4b SessionsController + facade-фінал
+  (`refactor/vm-sessions-controller`): sessions/workspaces/meta/pin/archive/
+  search, schedules+history+delivery, skills, announcements, workbench,
+  agent presets, handoff+context detail, workspace mgmt — у
+  SessionsController; @-resolution — у ChatController; model settings —
+  у SupportController. VM = combine(5) + init + facade-делегування +
+  attentionInbox + prefs-сетери (2057→~1000 рядків із AppUiState; ціль
+  ≤800 із урахуванням ~220 рядків самого data class не досягнута —
+  facade-методів ~120, чесна арифметика плану). Smoke: cold start grouped
+  home (+handoff banner), archived toggle, Workbench/Announcements шити
+  — PASS. Латентний S3a-баг presetsCount у diagnostics-снапшоті виправлено
+  заодно (читав rest замість ChatSection).
+  Smoke S4a (попередній пункт): cold start Default,
   pull-to-refresh, manual update-check — PASS; switch Default→QA-E2EE
   (stack-up піднято, relay phase online): reconcile+switchProfile
   спрацювали (адреса перемкнулась), але temp gateway degraded
