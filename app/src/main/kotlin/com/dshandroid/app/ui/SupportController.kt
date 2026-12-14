@@ -179,6 +179,11 @@ class SupportController(
     private val _section = MutableStateFlow(SupportSection())
     val state: StateFlow<SupportSection> = _section.asStateFlow()
 
+    /** Disconnect semantics (Step S4a): back to section defaults. */
+    fun reset() {
+        _section.value = SupportSection()
+    }
+
     fun refreshDiagnostics() {
         val c = clientProvider() ?: return
         val ctx = diagContextProvider()

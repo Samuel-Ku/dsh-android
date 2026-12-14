@@ -544,3 +544,12 @@ S9–S15 між собою паралельні лише в непересічн
   throwaway-сесія (OK-reply без тулів — send+frame ingestion), Files
   browser, Permission/Prompt queue/Session note шити — PASS; сесію
   заархівовано після smoke (archived 14→15).
+- 2026-12-14: S4a ConnectionController (`refactor/vm-connection-controller`):
+  connect/disconnect/startClient (власник `client`+`realtimeJob`), профілі
+  (switch/add/delete/auto-select/relay), hosts overview, checkAppUpdate,
+  LAN discover/pair, peak schedule refresh, HostChanged routing — у
+  ConnectionController з StateFlow<ConnectionSection>; init-reconcile лишився
+  у facade і викликає контролера. Support/Chat читають клієнта через
+  провайдери на `connection.client` (явні типи властивостей розривають цикл
+  інференсу). Disconnect: reset усіх секцій через колбеки (семантика
+  колишнього `_state.value = AppUiState()`).

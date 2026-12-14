@@ -289,7 +289,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(AppUiState(config = store.load()))
     // `state` is declared after `support` below (combine needs both flows).
 
-    private var client: GatewayApi? = null
     private val presetsStore = PresetsStore(app)
     private val cacheDir = java.io.File(app.cacheDir, "dsh_cache")
     private val cache = SessionCache(cacheDir)
@@ -304,11 +303,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val outboxStore = com.dshandroid.app.data.cache.OutboxStore(cacheDir)
     private val sessionNotesStore = com.dshandroid.app.data.cache.SessionNotesStore(cacheDir)
 
+    // Step S4a (VM split): connection lifecycle lives in ConnectionController
+    // (owns `client` + realtimeJob); Support/Chat read it via the provider
+    // lambdas above, repointed at connection.client in S4a wiring below.
+    private val connection: ConnectionController = ConnectionController(
+        scope = viewModelScope,
+        contextProvider = { app },
+        store = store,
+        profilesStore = profilesStore,
+        relayStore = relayStore,
+        notifyPrefsStore = notifyPrefsStore,
+        composerPrefsStore = composerPrefsStore,
+        peakStore = peakStore,
+        opsJournal = opsJournal,
+        appVersionProvider = { appVersionName() },
+        initialConfig = _state.value.config,
+        onFrame = { frame -> onFrame(frame) },
+        onRefreshSessions = { refreshSessions() },
+        onRefreshPendingOps = { refreshPendingOps() },
+        onLoadAnnouncements = { loadAnnouncements() },
+        onFlushOutbox = { flushOutbox() },
+        onOpsExecutorReady = { opsExecutor = it },
+        onPrefsLoaded = { prefs, cprefs -> _state.update { it.copy(notifyPrefs = prefs, composerPrefs = cprefs) } },
+        onSessionsError = { msg -> _state.update { it.copy(sessionsError = msg) } },
+        onPinnedIdsChanged = { ids -> _state.update { it.copy(pinnedIds = ids) } },
+        onResetAll = {
+            _state.value = AppUiState()
+            support.reset()
+            chat.reset()
+        },
+        activeSessionsCountProvider = { _state.value.sessions.size },
+    )
+
     // Step S2 (VM split): diagnostics/feedback/doctor/boards/cost/plugins/market
     // live in SupportController; this VM is the facade combining its section
     // into AppUiState (see plans/next-work-after-1.3.0.md pinned architecture).
-    private val support = SupportController(
-        clientProvider = { client },
+    private val support: SupportController = SupportController(
+        clientProvider = { connection.client },
         scope = viewModelScope,
         appContext = app,
         cache = cache,
@@ -325,8 +356,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // Step S3a (VM split): chat transport lives in ChatController; the facade
     // combines its section alongside Support (decisions follow in S3b).
-    private val chat = ChatController(
-        clientProvider = { client },
+    private val chat: ChatController = ChatController(
+        clientProvider = { connection.client },
         scope = viewModelScope,
         contextProvider = { app },
         cache = cache,
@@ -350,27 +381,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onSessionsError = { msg -> _state.update { it.copy(sessionsError = msg) } },
     )
 
-    /** Facade state: non-controller sections from [_state] with Support and Chat sections overlaid. */
-    val state: StateFlow<AppUiState> = combine(_state, support.state, chat.state) { rest, sup, cht ->
-        rest.withSupportSection(sup).withChatSection(cht)
+    /** Facade state: non-controller sections from [_state] with Support, Chat and Connection sections overlaid. */
+    val state: StateFlow<AppUiState> = combine(_state, support.state, chat.state, connection.state) { rest, sup, cht, conn ->
+        rest.withSupportSection(sup).withChatSection(cht).withConnectionSection(conn)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, _state.value)
 
     /** Cross-section snapshot for Support diagnostics (config/profiles/realtime/sessions/presets still live here until S4). */
     private fun supportDiagContext(): SupportDiagContext {
         val s = _state.value
+        val conn = connection.state.value
         return SupportDiagContext(
-            hasConfig = s.config != null,
-            baseUrl = s.config?.baseUrl,
-            profileName = s.profiles.firstOrNull { it.id == s.activeProfileId }?.name,
+            hasConfig = conn.config != null,
+            baseUrl = conn.config?.baseUrl,
+            profileName = conn.profiles.firstOrNull { it.id == conn.activeProfileId }?.name,
             sessionsCount = s.sessions.size,
             presetsCount = s.presets.size,
             currentSessionId = chat.state.value.currentSessionId,
-            realtimeConnected = s.realtimeConnected,
-            realtimeLastFrameAt = s.realtimeLastFrameAt,
+            realtimeConnected = conn.realtimeConnected,
+            realtimeLastFrameAt = conn.realtimeLastFrameAt,
         )
     }
 
-    private var realtimeJob: Job? = null
 
     init {
         _state.update {
@@ -379,126 +410,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 annSeenIds = store.seenAnnouncements, annVotedIds = store.votedAnnouncements,
             )
         }
-        _state.value.config?.let { startClient(it, connectFlow = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            var profiles = profilesStore.load()
-            val cfg = _state.value.config
-            if (profiles.isEmpty() && cfg != null) {
-                val migrated = com.dshandroid.app.data.cache.GatewayProfile(
-                    id = "default", name = "Default", baseUrl = cfg.baseUrl, token = cfg.token, clientId = cfg.clientId,
-                )
-                profiles = profilesStore.upsert(migrated)
-                profilesStore.setActiveId(migrated.id)
-            }
-            val active = profilesStore.activeId()
-            _state.update { it.copy(profiles = profiles, activeProfileId = active) }
-            // Reconcile the plain client started above with the active
-            // profile: it may be an E2EE relay profile (needs the pinned
-            // transport), or ConfigStore may simply be stale relative to
-            // ProfilesStore if a previous switch was interrupted.
-            val activeProfile = profilesStore.loadActive()
-            val stale = cfg == null || cfg.baseUrl != activeProfile?.baseUrl ||
-                cfg.token != activeProfile?.token || cfg.clientId != activeProfile?.clientId
-            if (activeProfile != null && (stale || relayStore.load(activeProfile.id) != null)) {
-                withContext(Dispatchers.Main) {
-                    switchProfile(activeProfile.id)
-                }
-            }
-        }
+        // Step S4a: init-reconcile stays in the facade but delegates: plain
+        // client first (below), profile reconcile in ConnectionController.
+        _state.value.config?.let { connection.startClient(it, connectFlow = true) }
+        viewModelScope.launch(Dispatchers.IO) { connection.reconcileInitialProfile() }
+
     }
 
     // ---------- connection ----------
 
-    fun connect(baseUrl: String, token: String) {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        _state.update { it.copy(connecting = true, connectError = null) }
-        viewModelScope.launch {
-            try {
-                val probe = GatewayClient(cleanBase, token.trim(), store.clientId())
-                val health = probe.health()
-                if (!health.ok || health.service != "dsh-remote") {
-                    throw IllegalStateException("Not a DSH Remote gateway (service=${health.service}, status=${health.status})")
-                }
-                if (!probe.authProbe()) throw IllegalStateException("Token rejected by gateway (401)")
-                store.save(cleanBase, token.trim())
-                val cfg = ConfigStore.Config(cleanBase, token.trim(), store.clientId())
-                withContext(Dispatchers.IO) {
-                    val existing = profilesStore.load()
-                    val sameBase = existing.firstOrNull { it.baseUrl == cleanBase }
-                    val profile = com.dshandroid.app.data.cache.GatewayProfile(
-                        id = sameBase?.id ?: java.util.UUID.randomUUID().toString(),
-                        name = sameBase?.name ?: if (existing.isEmpty()) "Default" else cleanBase,
-                        baseUrl = cleanBase, token = token.trim(), clientId = cfg.clientId,
-                    )
-                    val updated = profilesStore.upsert(profile)
-                    profilesStore.setActiveId(profile.id)
-                    _state.update { it.copy(profiles = updated, activeProfileId = profile.id) }
-                }
-                _state.update { it.copy(config = cfg, connecting = false) }
-                startClient(cfg, connectFlow = true, profileId = _state.value.activeProfileId)
-            // (legacy anchor retained for diff readability)
-            } catch (e: Exception) {
-                _state.update { it.copy(connecting = false, connectError = e.message ?: e.javaClass.simpleName) }
-            }
-        }
-    }
+    // Step S4a: connection lifecycle moved to ConnectionController.
+    fun connect(baseUrl: String, token: String) = connection.connect(baseUrl, token)
 
-    fun disconnect() {
-        realtimeJob?.cancel(); realtimeJob = null
-        RemoteNotifyService.stop(getApplication())
-        client = null
-        store.clear()
-        viewModelScope.launch(Dispatchers.IO) { profilesStore.save(emptyList()) }
-        _state.value = AppUiState()
-    }
-
-    private fun startClient(cfg: ConfigStore.Config, connectFlow: Boolean, profileId: String? = null) {
-        val relayCfg = profileId?.let { relayStore.load(it) }
-        if (relayCfg != null) {
-            val validationError = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
-            if (validationError != null) {
-                _state.update { it.copy(sessionsError = "E2EE config invalid: $validationError") }
-                return
-            }
-        }
-        val c = RelayClientFactory.build(cfg, relayCfg)
-        client = c
-        opsExecutor = c.operationsExecutor(opsJournal)
-        refreshPendingOps()
-        loadAnnouncements()
-        flushOutbox()
-        com.dshandroid.app.notify.CatchUpWorker.schedulePeriodic(getApplication())
-        viewModelScope.launch(Dispatchers.IO) {
-            val prefs = notifyPrefsStore.load()
-            val cprefs = composerPrefsStore.load()
-            _state.update { it.copy(notifyPrefs = prefs, composerPrefs = cprefs) }
-            if (prefs.peaks) refreshPeakSchedule()
-        }
-        RemoteNotifyService.start(getApplication())
-        refreshSessions()
-        realtimeJob?.cancel()
-        realtimeJob = viewModelScope.launch {
-            _state.update { it.copy(realtimeConnected = true) }
-            try {
-                c.realtimeEvents().collect { frame ->
-                    _state.update { it.copy(realtimeConnected = true, realtimeLastFrameAt = System.currentTimeMillis()) }
-                    onFrame(frame)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Realtime is best-effort (poll fallback inside the client);
-                // never surface its transient failures over the sessions RPC,
-                // which is the source of truth for the list.
-                _state.update { it.copy(realtimeConnected = false) }
-            }
-        }
-    }
+    fun disconnect() = connection.disconnect()
 
     // ---------- sessions ----------
 
     fun refreshSessions() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(sessionsLoading = true, sessionsError = null) }
         viewModelScope.launch {
             try {
@@ -536,14 +465,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshWorkspaces() {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.listWorkspaces() }.onSuccess { ws -> _state.update { it.copy(workspaces = ws) } }
         }
     }
 
     fun createSession(workspaceId: String?, agentPreset: String? = null) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             try {
                 val id = c.createSession(workspaceId = workspaceId, agentPreset = agentPreset)
@@ -556,12 +485,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameSession(sessionId: String, title: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch { runCatching { c.renameSession(sessionId, title) }; refreshSessions() }
     }
 
     fun cancelTurn(sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch { runCatching { c.cancelSession(sessionId) } }
     }
 
@@ -633,7 +562,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
 
     fun archiveSession(sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.archiveSession(sessionId) }
                 .onSuccess {
@@ -646,7 +575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Create a workspace by path, then a session inside it (desktop parity). */
     fun createWorkspaceAndSession(path: String, agentPreset: String? = null) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val clean = path.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
@@ -676,7 +605,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- pin / workspace meta ----------
 
     fun refreshWorkspaceMeta() {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.workspaceMeta() }.onSuccess { meta ->
                 _state.update { it.copy(pinnedIds = meta.pinned, archivedIds = meta.archived) }
@@ -686,7 +615,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePin(sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val pinned = sessionId in _state.value.pinnedIds
         viewModelScope.launch {
             runCatching { if (pinned) c.unpinSession(sessionId) else c.pinSession(sessionId) }
@@ -696,7 +625,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun unarchiveSession(sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.unarchiveSession(sessionId) }
                 .onSuccess { refreshWorkspaceMeta() }
@@ -738,114 +667,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(notifyPrefs = prefs) }
         viewModelScope.launch(Dispatchers.IO) { notifyPrefsStore.save(prefs) }
         if (prefs.peaks) {
-            viewModelScope.launch(Dispatchers.IO) { refreshPeakSchedule() }
+            viewModelScope.launch(Dispatchers.IO) { connection.refreshPeakSchedule() }
         } else if (wasPeaks) {
             com.dshandroid.app.notify.CatchUpWorker.cancelPeak(getApplication())
         }
     }
 
-    private suspend fun refreshPeakSchedule() {
-        val c = client ?: return
-        val fetched = runCatching { c.peakSchedule() }.getOrNull() ?: return
-        withContext(Dispatchers.IO) {
-            peakStore.save(fetched, System.currentTimeMillis())
-            if (fetched.enabled) {
-                com.dshandroid.app.notify.CatchUpWorker.schedulePeakWork(getApplication(), fetched)
-            }
-        }
-    }
+    // refreshPeakSchedule moved to ConnectionController (Step S4a).
 
     // ---------- profiles / diagnostics ----------
 
-    fun switchProfile(id: String) {
-        val profile = _state.value.profiles.firstOrNull { it.id == id } ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            profilesStore.setActiveId(id)
-            store.save(profile.baseUrl, profile.token)
-        }
-        val cfg = ConfigStore.Config(profile.baseUrl, profile.token, profile.clientId)
-        _state.update { it.copy(config = cfg, activeProfileId = id, profilesError = null, connecting = false) }
-        RemoteNotifyService.stop(getApplication())
-        startClient(cfg, connectFlow = true, profileId = id)
-    }
+    fun switchProfile(id: String) = connection.switchProfile(id)
 
-    fun setRelayConfig(profileId: String, relayCfg: com.dshandroid.app.data.lan.RelayConfig) {
-        val error = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
-        if (error != null) {
-            _state.update { it.copy(profilesError = "E2EE config invalid: $error") }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            relayStore.save(profileId, relayCfg)
-            // E2EE profiles address the gateway as the pinned inner hostname.
-            val profile = profilesStore.load().firstOrNull { it.id == profileId }
-            if (profile != null) {
-                profilesStore.upsert(profile.copy(baseUrl = "http://${com.dshandroid.app.data.lan.E2eeValidator.NAME}"))
-            }
-            _state.update { it.copy(profiles = profilesStore.load(), profilesError = null) }
-            withContext(Dispatchers.Main) {
-                if (_state.value.activeProfileId == profileId) switchProfile(profileId)
-            }
-        }
-    }
+    fun setRelayConfig(profileId: String, relayCfg: com.dshandroid.app.data.lan.RelayConfig) =
+        connection.setRelayConfig(profileId, relayCfg)
 
-    fun relayConfigFor(profileId: String): com.dshandroid.app.data.lan.RelayConfig? = relayStore.load(profileId)
+    fun relayConfigFor(profileId: String): com.dshandroid.app.data.lan.RelayConfig? =
+        connection.relayConfigFor(profileId)
 
-    fun deleteProfile(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            relayStore.delete(id)
-            val updated = profilesStore.delete(id)
-            _state.update { it.copy(profiles = updated) }
-        }
-    }
+    fun deleteProfile(id: String) = connection.deleteProfile(id)
 
-    fun addProfile(name: String, baseUrl: String, token: String) {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        _state.update { it.copy(profilesError = null) }
-        viewModelScope.launch {
-            try {
-                val probeClient = GatewayClient(cleanBase, token.trim(), store.clientId())
-                val result = probeClient.probe()
-                if (!result.authOk) throw IllegalStateException("Gateway unreachable or token rejected")
-                val profile = com.dshandroid.app.data.cache.GatewayProfile(
-                    id = java.util.UUID.randomUUID().toString(),
-                    name = name.trim().ifBlank { cleanBase },
-                    baseUrl = cleanBase, token = token.trim(), clientId = store.clientId(),
-                )
-                val updated = withContext(Dispatchers.IO) { profilesStore.upsert(profile) }
-                _state.update { it.copy(profiles = updated, profilesError = null) }
-            } catch (e: Exception) {
-                _state.update { it.copy(profilesError = e.message ?: "Add failed") }
-            }
-        }
-    }
+    fun addProfile(name: String, baseUrl: String, token: String) = connection.addProfile(name, baseUrl, token)
 
-    fun autoSelectProfile() {
-        val profiles = _state.value.profiles
-        if (profiles.size < 2) return
-        _state.update { it.copy(autoSelecting = true, profilesError = null) }
-        viewModelScope.launch {
-            try {
-                val results = coroutineScope {
-                    profiles.map { p ->
-                        async {
-                            val client = GatewayClient(p.baseUrl, p.token, p.clientId)
-                            p.id to runCatching { client.probe() }.getOrNull()
-                        }
-                    }.map { it.await() }
-                }
-                val best = results.filter { it.second?.authOk == true }
-                    .minByOrNull { it.second!!.latencyMs }
-                if (best == null) {
-                    _state.update { it.copy(profilesError = "No reachable gateway") }
-                } else if (best.first != _state.value.activeProfileId) {
-                    switchProfile(best.first)
-                }
-            } finally {
-                _state.update { it.copy(autoSelecting = false) }
-            }
-        }
-    }
+    fun autoSelectProfile() = connection.autoSelectProfile()
 
     // Step S2: diagnostics moved to SupportController (facade delegation).
     fun refreshDiagnostics() = support.refreshDiagnostics()
@@ -860,42 +704,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- LAN discovery / pairing ----------
 
-    fun discoverLan() {
-        if (_state.value.lanDiscovering) return
-        _state.update { it.copy(lanDiscovering = true, lanHosts = emptyList(), lanError = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val found = com.dshandroid.app.data.lan.LanDiscoveryClient(getApplication()).discover { host ->
-                    _state.update { s -> if (s.lanHosts.none { it.id == host.id }) s.copy(lanHosts = s.lanHosts + host) else s }
-                }
-                _state.update { it.copy(lanDiscovering = false, lanHosts = found) }
-            } catch (e: com.dshandroid.app.data.lan.LanDiscoveryException) {
-                _state.update { it.copy(lanDiscovering = false, lanError = e.code) }
-            } catch (e: Exception) {
-                _state.update { it.copy(lanDiscovering = false, lanError = e.message ?: "DISCOVERY_FAILED") }
-            }
-        }
-    }
+    fun discoverLan() = connection.discoverLan()
 
-    fun pairLan(host: com.dshandroid.app.data.lan.LanHost, code: String) {
-        _state.update { it.copy(lanPairing = true, lanError = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val token = com.dshandroid.app.data.lan.LanDiscoveryClient(getApplication()).pair(host, code)
-                val profile = com.dshandroid.app.data.cache.GatewayProfile(
-                    id = java.util.UUID.randomUUID().toString(),
-                    name = host.name.ifBlank { host.server },
-                    baseUrl = host.server, token = token, clientId = store.clientId(),
-                )
-                val updated = profilesStore.upsert(profile)
-                profilesStore.setActiveId(profile.id)
-                _state.update { s -> s.copy(lanPairing = false, profiles = updated, activeProfileId = profile.id) }
-                withContext(Dispatchers.Main) { switchProfile(profile.id) }
-            } catch (e: Exception) {
-                _state.update { it.copy(lanPairing = false, lanError = e.message ?: "PAIRING_FAILED") }
-            }
-        }
-    }
+    fun pairLan(host: com.dshandroid.app.data.lan.LanHost, code: String) = connection.pairLan(host, code)
 
     // ---------- offline outbox ----------
 
@@ -915,7 +726,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var hostSearchJob: Job? = null
 
     fun searchHost(query: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         hostSearchJob?.cancel()
         val q = query.trim()
         if (q.length < 3) {
@@ -942,7 +753,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSkills() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(skillsLoading = true, skillsError = null) }
         viewModelScope.launch {
             runCatching { c.skillsCenterList() }
@@ -952,7 +763,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSkill(item: com.dshandroid.app.data.SkillCenterItem) {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(skillDetailLoading = true, skillDetailError = null, skillDetail = null) }
         viewModelScope.launch {
             runCatching { c.skillsCenterRead(item.id) }
@@ -965,7 +776,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadAtRefs(sessionId: String) {
         if (_state.value.atRefsSessionId == sessionId) return
-        val c = client ?: return
+        val c = connection.client ?: return
         val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
         viewModelScope.launch {
             runCatching { c.fsList(cwd) }
@@ -988,7 +799,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSchedules() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(schedulesLoading = true, schedulesError = null) }
         viewModelScope.launch {
             runCatching { c.scheduleList() }
@@ -998,7 +809,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadHostStats() {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.hostStatsSummary(7) }
                 .onSuccess { _state.update { s -> s.copy(hostStats = it) } }
@@ -1010,7 +821,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         title: String, prompt: String, kind: String, timingValue: String,
         zone: String, weekdays: String, destination: String, sessionId: String, cwd: String,
     ) {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(scheduleSaving = true, schedulesError = null, scheduleFeedback = null) }
         viewModelScope.launch {
             try {
@@ -1066,7 +877,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun scheduleWrite(method: String, payload: JsonObject, direct: suspend () -> Unit) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
             opsExecutor!!.execute(method, payload, null)
         } else {
@@ -1075,7 +886,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runSchedule(task: com.dshandroid.app.data.ScheduleTask) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             try {
                 val payload = kotlinx.serialization.json.buildJsonObject {
@@ -1091,7 +902,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSchedule(task: com.dshandroid.app.data.ScheduleTask) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val activate = task.status == "paused"
         viewModelScope.launch {
             try {
@@ -1113,7 +924,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteSchedule(task: com.dshandroid.app.data.ScheduleTask) {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             try {
                 val payload = kotlinx.serialization.json.buildJsonObject {
@@ -1140,7 +951,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun currentVersionName(): String = appVersionName()
 
     fun loadAnnouncements() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(announcementsLoading = true, announcementsError = null) }
         viewModelScope.launch {
             runCatching { c.fetchAnnouncements(appVersionName()) }
@@ -1161,7 +972,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         announcement: com.dshandroid.app.data.Announcement,
         answers: List<com.dshandroid.app.data.AnnAnswer>,
     ) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val poll = announcement.poll ?: return
         _state.update { it.copy(annSubmitting = true, announcementsError = null) }
         viewModelScope.launch {
@@ -1182,7 +993,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- presets / schedule history / plugins ----------
 
     fun loadAgentPresets() {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             runCatching { c.agentPresetsList() }
                 .onSuccess { _state.update { s -> s.copy(agentPresets = it) } }
@@ -1190,7 +1001,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadScheduleHistory(task: com.dshandroid.app.data.ScheduleTask) {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(historyTask = task, historyLoading = true, historyError = null, scheduleHistoryPage = null) }
         viewModelScope.launch {
             runCatching { c.scheduleHistory(task.id) }
@@ -1200,7 +1011,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadMoreScheduleHistory() {
-        val c = client ?: return
+        val c = connection.client ?: return
         val task = _state.value.historyTask ?: return
         val before = _state.value.scheduleHistoryPage?.nextBefore ?: return
         viewModelScope.launch {
@@ -1215,7 +1026,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkDelivery(record: com.dshandroid.app.data.DeliveryRecord) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val sessionId = record.targetSessionId ?: return
         viewModelScope.launch {
             _state.update { it.copy(deliveryStatuses = it.deliveryStatuses + (record.messageId to "checking")) }
@@ -1345,10 +1156,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- B17: workbench ----------
 
     private fun workbenchStore(): com.dshandroid.app.data.cache.WorkbenchOrderStore =
-        com.dshandroid.app.data.cache.WorkbenchOrderStore(cacheDir, _state.value.activeProfileId ?: "default")
+        com.dshandroid.app.data.cache.WorkbenchOrderStore(cacheDir, connection.state.value.activeProfileId ?: "default")
 
     fun loadWorkbench() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(workbenchLoading = true, workbenchError = null) }
         viewModelScope.launch {
             val binding = runCatching { withContext(Dispatchers.IO) { c.workbench() } }.getOrNull()
@@ -1365,7 +1176,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun bindWorkbench(path: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val clean = path.trim()
         if (clean.isEmpty()) {
             _state.update { it.copy(workbenchError = "Enter an absolute directory path.") }
@@ -1382,7 +1193,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun unbindWorkbench() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(workbenchLoading = true, workbenchError = null) }
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { c.workbenchUnbind() } }
@@ -1415,79 +1226,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSessionCost(sessionId: String) = support.loadSessionCost(sessionId)
 
     /** B18: probes every saved profile (health/auth/session count) for the overview. */
-    fun loadHostsOverview() {
-        val profiles = _state.value.profiles
-        if (profiles.isEmpty()) return
-        _state.update { it.copy(hostsLoading = true) }
-        viewModelScope.launch {
-            val activeId = _state.value.activeProfileId
-            val rows = profiles.map { profile ->
-                viewModelScope.async {
-                    val cfg = ConfigStore.Config(profile.baseUrl, profile.token, profile.clientId)
-                    val relayCfg = runCatching { withContext(Dispatchers.IO) { relayStore.load(profile.id) } }.getOrNull()
-                    val api = RelayClientFactory.build(cfg, relayCfg)
-                    val probe = runCatching { withContext(Dispatchers.IO) { api.probe() } }.getOrNull()
-                    val count = if (profile.id == activeId) _state.value.sessions.size
-                    else runCatching { withContext(Dispatchers.IO) { api.listSessions().size } }.getOrNull()
-                    HostOverviewRow(
-                        profileId = profile.id,
-                        name = profile.name,
-                        baseUrl = profile.baseUrl,
-                        active = profile.id == activeId,
-                        reachable = probe?.reachable ?: false,
-                        authOk = probe?.authOk ?: false,
-                        latencyMs = probe?.latencyMs ?: -1L,
-                        sessionCount = count,
-                        error = probe?.error,
-                    )
-                }
-            }.map { it.await() }
-            _state.update { it.copy(hostsOverview = rows, hostsLoading = false) }
-        }
-    }
+    fun loadHostsOverview() = connection.loadHostsOverview()
 
     /** B7: checks GitHub Releases for a newer DSH Android build (own repo only). */
-    fun checkAppUpdate() {
-        if (_state.value.appUpdateChecking) return
-        _state.update { it.copy(appUpdateChecking = true, appUpdateError = null) }
-        viewModelScope.launch {
-            try {
-                val info = withContext(Dispatchers.IO) {
-                    val request = okhttp3.Request.Builder()
-                        .url(com.dshandroid.app.data.appUpdateApiUrl())
-                        .header("User-Agent", "DSH-Android/${appVersionName()}")
-                        .header("Accept", "application/vnd.github+json")
-                        .get()
-                        .build()
-                    val client = okhttp3.OkHttpClient.Builder()
-                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
-                    client.newCall(request).execute().use { response ->
-                        val body = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) {
-                            throw IllegalStateException("Update check failed: HTTP ${response.code}")
-                        }
-                        val element = runCatching {
-                            kotlinx.serialization.json.Json.parseToJsonElement(body)
-                        }.getOrNull()
-                        com.dshandroid.app.data.parseLatestRelease(element)
-                    }
-                }
-                _state.update {
-                    it.copy(
-                        appUpdateChecking = false,
-                        appUpdate = info,
-                        appUpdateError = if (info == null) "Could not read the latest release." else null,
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(appUpdateChecking = false, appUpdateError = e.message ?: "Update check failed")
-                }
-            }
-        }
-    }
+    fun checkAppUpdate() = connection.checkAppUpdate()
 
     /** B23: runs the read-only plugins preflight plan for one installed plugin. */
     fun runPluginsPreflight(action: String, name: String, version: String? = null) =
@@ -1537,7 +1279,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * calls — those live in the ticket #16 section below.
      */
     fun loadModelSettings() {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.modelSettingsLoading) return
         _state.update { it.copy(modelSettingsLoading = true, modelSettingsError = null) }
         viewModelScope.launch {
@@ -1595,11 +1337,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Own stable per-install clientId (VM config, else the persisted store id). */
     private fun handoffClientId(): String =
-        _state.value.config?.clientId?.trim().orEmpty().ifBlank { store.clientId() }
+        connection.state.value.config?.clientId?.trim().orEmpty().ifBlank { store.clientId() }
 
     /** GET /handoff on sessions home; the pointer is shown only when fresh and from another install. Silent everywhere. */
     fun loadHandoffContinue() {
-        val c = client ?: return
+        val c = connection.client ?: return
         viewModelScope.launch {
             try {
                 val pointer = withContext(Dispatchers.IO) { c.handoff() }
@@ -1617,7 +1359,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** PUT /handoff when leaving a session (closeSession hook). Silent best-effort. */
     private fun putHandoffOnLeave(sessionId: String, title: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         val device = handoffDevice()
         val clientId = handoffClientId()
         viewModelScope.launch {
@@ -1637,7 +1379,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * mismatched detail lands with [AppUiState.contextDetailStale] set.
      */
     fun loadContextDetail(sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update {
             it.copy(
                 contextDetail = null, contextDetailSessionId = sessionId,
@@ -1715,7 +1457,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * (superseded) result is dropped instead of overwriting the newer query.
      */
     fun loadAtMentions(sessionId: String, query: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         loadAtRefs(sessionId)
         val st = _state.value
         if (st.atMentionSessionId == sessionId && st.atMentionQuery == query) return
@@ -1805,7 +1547,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         baseURL: String,
         api: String,
     ) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.modelSettingsDiscovering) return
         _state.update {
             it.copy(
@@ -1884,7 +1626,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         keyDraft: String?,
         clearKey: Boolean,
     ) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.modelSettingsSaving) return
         val pendingKey = keyDraft?.trim().orEmpty()
         val pendingKeyPresent = pendingKey.isNotEmpty()
@@ -1991,7 +1733,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Loads host workspace rows (titles + accounted sessions) and mirrors ids/paths into [AppUiState.workspaces]. */
     fun loadWorkspaceMgmt() {
-        val c = client ?: return
+        val c = connection.client ?: return
         _state.update { it.copy(workspaceMgmtLoading = true, workspaceMgmtError = null) }
         viewModelScope.launch {
             try {
@@ -2029,7 +1771,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Validates locally first (web parity); invalid titles never reach the RPC. */
     fun renameWorkspaceMgmt(workspaceId: String, rawTitle: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         val validation = com.dshandroid.app.data.validateWorkspaceTitle(
             rawTitle, _state.value.workspaceMgmt, workspaceId,
@@ -2071,7 +1813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Refuses to run without the explicit impact confirmation from the UI.
      */
     fun deleteWorkspaceMgmt(workspaceId: String, confirmed: Boolean) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         if (!confirmed) {
             _state.update {
@@ -2112,7 +1854,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves a workspace to the top of the host registry order; local order re-syncs from the returned order. */
     fun moveWorkspaceToTop(workspaceId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         val order = _state.value.workspaceMgmt.map { it.workspaceId }
             .ifEmpty { _state.value.workspaces.map { it.workspaceId } }
@@ -2154,7 +1896,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves a session to the top of its workspace's host manual order. */
     fun moveSessionToTop(workspaceId: String, sessionId: String) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         val row = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
         val anchor = com.dshandroid.app.data.firstOtherId(row?.sessionIds.orEmpty(), sessionId)
@@ -2199,7 +1941,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves a workspace one position up/down in host order via insertBefore anchors. */
     fun moveWorkspaceStep(workspaceId: String, moveUp: Boolean) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         val order = _state.value.workspaceMgmt.map { it.workspaceId }
             .ifEmpty { _state.value.workspaces.map { it.workspaceId } }
@@ -2248,7 +1990,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves a session one position up/down within its workspace's host manual order. */
     fun moveSessionStep(workspaceId: String, sessionId: String, moveUp: Boolean) {
-        val c = client ?: return
+        val c = connection.client ?: return
         if (_state.value.workspaceMgmtBusyId != null) return
         val row = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
         val order = row?.sessionIds.orEmpty()
@@ -2303,25 +2045,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- realtime ----------
 
     /**
-     * Realtime routing (facade): chat-frame ingestion lives in
-     * ChatController (Step S3a); HostChanged (pinned sessions + list
-     * refresh) stays here until Connection/Sessions (S4a/S4b).
+     * Realtime routing (facade): chat frames go to ChatController,
+     * HostChanged frames to ConnectionController (Step S4a).
      */
     private fun onFrame(frame: RealtimeFrame) {
         if (chat.onFrame(frame)) return
-        when (frame) {
-            is RealtimeFrame.HostChanged -> {
-                if (frame.type == "host/pinned-sessions-changed") {
-                    val arr = frame.payload["pinnedSessionIds"] as? kotlinx.serialization.json.JsonArray
-                    if (arr != null) {
-                        val ids = arr.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
-                        _state.update { it.copy(pinnedIds = ids) }
-                    }
-                }
-                refreshSessions()
-            }
-            else -> Unit
-        }
+        connection.onHostChangedFrame(frame)
     }
 
 }
