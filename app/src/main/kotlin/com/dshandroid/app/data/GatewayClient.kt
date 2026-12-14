@@ -972,6 +972,57 @@ class GatewayClient(
   override suspend fun pluginsRevision(): String? =
     pluginsRevisionOf(remoteGet("/remote/api/plugins/state"))
 
+  // -- spec #20 ticket 17: read-only plugin market + host/gateway diagnostics --
+
+  override suspend fun pluginMarketIndexes(): MarketIndexes =
+    parseMarketIndexes(remoteGet("/remote/api/plugins/market/indexes"))
+
+  override suspend fun pluginMarket(
+    indexUrl: String,
+    query: String,
+    category: String?,
+    sort: String,
+    offset: Int,
+    fetchedAt: Long?,
+    forceRefresh: Boolean,
+  ): MarketPage {
+    // Query params mirror the web client (plugin-center.js search()).
+    val params = buildString {
+      append("?q=").append(enc(query))
+      append("&offset=").append(offset)
+      append("&index=").append(enc(indexUrl))
+      append("&sort=").append(enc(sort))
+      if (!category.isNullOrBlank()) append("&category=").append(enc(category))
+      if (fetchedAt != null) append("&fetchedAt=").append(fetchedAt)
+      if (forceRefresh) append("&refresh=1")
+    }
+    return parseMarketPage(remoteGet("/remote/api/plugins/market$params"))
+  }
+
+  override suspend fun pluginDetails(name: String, version: String?): PluginDetails? {
+    val versionParam = if (!version.isNullOrBlank()) "&version=${enc(version)}" else ""
+    return parsePluginDetails(remoteGet("/remote/api/plugins/details?name=${enc(name)}$versionParam"))
+  }
+
+  override suspend fun pluginReadme(name: String): PluginReadme = try {
+    parsePluginReadme(remoteGet("/remote/api/plugins/readme?name=${enc(name)}"))
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: GatewayException) {
+    // ok:false bodies (e.g. code "readme-unavailable") are an expected
+    // unavailable state, not a transport failure — surface them as data.
+    PluginReadme(
+      available = false, content = null, version = null, truncated = false,
+      code = e.code, source = null, versionBasis = null,
+    )
+  }
+
+  override suspend fun hostDescribe(): HostDescribe? =
+    parseHostDescribe(rpc("host.describe", JsonObject(emptyMap())))
+
+  override suspend fun gatewayDiagnostics(): GatewayDiagnostics? =
+    parseGatewayDiagnostics(remoteGet("/diagnostics"))
+
   /** GET with auth headers returning raw bytes (export/file downloads). */
   private suspend fun httpGetBytes(
     url: String,

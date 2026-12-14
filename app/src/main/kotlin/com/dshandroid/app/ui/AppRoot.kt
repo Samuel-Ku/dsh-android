@@ -227,6 +227,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var feedbackOpen by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var preflightOpen by remember { mutableStateOf(false) }
+    var marketOpen by remember { mutableStateOf(false) }
     val drawerState = remember { DrawerState(DrawerValue.Closed) }
     val drawerScope = rememberCoroutineScope()
     val attentionCount = remember(state.pendingApprovals, state.pendingQuestions) {
@@ -580,6 +581,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
                     TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadPluginMarket(); marketOpen = true }) { Text("Plugin market") }
                     Text(
                         androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
@@ -648,6 +650,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             crashLogsError = state.crashLogsError,
             onSendTestNotification = { vm.sendTestNotification() },
             testNotificationFeedback = state.diagTestNotificationFeedback,
+            hostDescribe = state.hostDescribe,
+            hostDescribeError = state.hostDescribeError,
+            gatewayDiagnostics = state.gatewayDiagnostics,
+            gatewayDiagnosticsError = state.gatewayDiagnosticsError,
+            hostGatewayLoading = state.hostGatewayLoading,
             onRefresh = { vm.refreshDiagnostics() },
             onShare = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -888,6 +895,38 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             error = state.preflightError,
             onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
             onDismiss = { preflightOpen = false; vm.clearPreflight() },
+        )
+    }
+    if (marketOpen) {
+        com.dshandroid.app.ui.chat.PluginMarketSheet(
+            indexes = state.marketIndexes,
+            selectedIndexUrl = state.marketIndexUrl,
+            indexTitle = state.marketIndexTitle,
+            items = state.marketItems,
+            categories = state.marketCategories,
+            selectedCategory = state.marketCategory,
+            sort = state.marketSort,
+            query = state.marketQuery,
+            offset = state.marketOffset,
+            nextOffset = state.marketNextOffset,
+            loading = state.marketLoading,
+            error = state.marketError,
+            details = state.pluginDetails,
+            detailsLoading = state.pluginDetailsLoading,
+            detailsError = state.pluginDetailsError,
+            readme = state.pluginReadme,
+            readmeLoading = state.pluginReadmeLoading,
+            readmeError = state.pluginReadmeError,
+            onSearch = { q -> vm.loadPluginMarket(query = q, category = null, offset = 0) },
+            onSelectIndex = { url -> vm.loadPluginMarket(indexUrl = url, category = null, offset = 0) },
+            onSelectCategory = { category -> vm.loadPluginMarket(category = category, offset = 0) },
+            onSelectSort = { sort -> vm.loadPluginMarket(sort = sort, offset = 0) },
+            onOpenDetails = { item -> vm.openPluginDetails(item) },
+            onLoadReadme = { name -> vm.loadPluginReadme(name) },
+            onPage = { offset -> vm.loadPluginMarket(offset = offset) },
+            onBack = { vm.closePluginDetail() },
+            onRefresh = { vm.loadPluginMarket(offset = 0, forceRefresh = true) },
+            onDismiss = { marketOpen = false; vm.closePluginDetail() },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }
