@@ -3,6 +3,7 @@ package com.dshandroid.app.data
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,8 +23,8 @@ class AtMentionModelsTest {
     """))
     assertEquals(3, refs.size)
     assertEquals("src/Main.kt", refs[0].path)
-    assertEquals("file", refs[0].kind)
-    assertEquals("directory", refs[1].kind)
+    assertEquals(AtFileKind.FILE, refs[0].kind)
+    assertEquals(AtFileKind.DIRECTORY, refs[1].kind)
     assertEquals("@src/Main.kt", refs[0].mention)
     assertEquals("@docs/", refs[1].mention)
     assertEquals("@\"my file.txt\"", refs[2].mention)
@@ -50,6 +51,19 @@ class AtMentionModelsTest {
     assertTrue(parseFileReferences(null).isEmpty())
     assertTrue(parseFileReferences(el("""{"path":"x","kind":"file"}""")).isEmpty())
     assertTrue(parseFileReferences(el("""[]""")).isEmpty())
+  }
+
+  @Test fun fileReferencesOrNullDistinguishesMalformedFromGenuineEmpty() {
+    // Unusable body shape -> null (failed source: caller falls back to /fs/list).
+    assertNull(parseFileReferencesOrNull(null))
+    assertNull(parseFileReferencesOrNull(el("""{"path":"x","kind":"file"}""")))
+    assertNull(parseFileReferencesOrNull(el("""{"items":[]}""")))
+    assertNull(parseFileReferencesOrNull(el("""42""")))
+    // Genuine empty JSON array -> empty list (successful answer, no fallback).
+    assertEquals(emptyList<AtFileReference>(), parseFileReferencesOrNull(el("""[]""")))
+    // Usable array parses through, kind mapped to the enum.
+    val refs = parseFileReferencesOrNull(el("""[{"path":"a.kt","kind":"FILE"}]"""))
+    assertEquals(listOf(AtFileKind.FILE), refs?.map { it.kind })
   }
 
   @Test fun fileReferenceMentionMirrorsWeb() {
@@ -108,6 +122,12 @@ class AtMentionModelsTest {
     assertTrue(parseSessionCandidates(el("""[]""")).isEmpty())
   }
 
+  @Test fun sessionCandidatesOrNullDistinguishesMalformedFromGenuineEmpty() {
+    assertNull(parseSessionCandidatesOrNull(null))
+    assertNull(parseSessionCandidatesOrNull(el("""{"sessionId":"s1"}""")))
+    assertEquals(emptyList<AtSessionCandidate>(), parseSessionCandidatesOrNull(el("""[]""")))
+  }
+
   // -- merge: host first, /fs/list fallback per failed source --------------------
 
   private val sessionRow = AtSessionCandidate(
@@ -121,8 +141,8 @@ class AtMentionModelsTest {
   @Test fun mergeHostFilesAndSessionsInOrder() {
     val out = mergeAtMentionSuggestions(
       hostFiles = listOf(
-        AtFileReference("src/Main.kt", "file"),
-        AtFileReference("docs", "directory"),
+        AtFileReference("src/Main.kt", AtFileKind.FILE),
+        AtFileReference("docs", AtFileKind.DIRECTORY),
       ),
       hostSessions = listOf(sessionRow),
       fsEntries = listOf(fsMain),
@@ -166,6 +186,23 @@ class AtMentionModelsTest {
     assertEquals(listOf("@src/MainActivity.kt", "@src/Other.kt"), out.map { it.insertText })
   }
 
+  @Test fun mergeMalformedHostShapeFallsBackToFsListing() {
+    // RPC succeeded but the body shape was unusable: the OrNull parser yields
+    // null, which the merge treats exactly like a failed source.
+    val hostFiles = parseFileReferencesOrNull(el("""{"unexpected":"object"}"""))
+    val out = mergeAtMentionSuggestions(
+      hostFiles = hostFiles,
+      hostSessions = listOf(sessionRow),
+      fsEntries = listOf(fsMain),
+      query = "main",
+    )
+    assertEquals(
+      listOf("@src/MainActivity.kt", "@[Real Title](dsh-session:abc123)"),
+      out.map { it.insertText },
+    )
+    assertEquals(AtMentionKind.FS_ENTRY, out[0].kind)
+  }
+
   @Test fun mergeHostSuccessEmptyDoesNotFallBack() {
     val out = mergeAtMentionSuggestions(
       hostFiles = emptyList(),
@@ -179,9 +216,9 @@ class AtMentionModelsTest {
   @Test fun mergeAppliesLimit() {
     val out = mergeAtMentionSuggestions(
       hostFiles = listOf(
-        AtFileReference("a.kt", "file"),
-        AtFileReference("b.kt", "file"),
-        AtFileReference("c.kt", "file"),
+        AtFileReference("a.kt", AtFileKind.FILE),
+        AtFileReference("b.kt", AtFileKind.FILE),
+        AtFileReference("c.kt", AtFileKind.FILE),
       ),
       hostSessions = listOf(sessionRow),
       fsEntries = emptyList(),

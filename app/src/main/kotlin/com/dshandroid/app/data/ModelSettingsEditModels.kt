@@ -23,8 +23,10 @@ import kotlinx.serialization.json.put
  *   value exists only inside the single call that sends it. Nothing in
  *   this file retains, logs, or persists a credential value; the ops
  *   builder is told only whether a key is pending ([pendingKeyPresent]).
- * - `llm.discoverModels` {settingsNs, provider?, baseURL?, api?, apiKey?}
+ * - `llm.discoverModels` {settingsNs, provider?, baseURL?, api?}
  *   -> {models:[{id, name?, contextWindow?, maxTokens?, inputModalities?}]}.
+ *   The unsaved key draft is deliberately NOT forwarded to discovery: the
+ *   host must discover with its stored credentials (or fail as-is).
  *
  * Boundary decision (ticket #16 comment): this slice is allowed over the
  * client-authorized RPC surface the web editor uses — NOT the gateway
@@ -475,23 +477,21 @@ fun parseDiscoveredModels(el: JsonElement?): List<DiscoveredModel> {
 }
 
 /**
- * Builds an `llm.discoverModels` payload (web discoverModelSettings parity):
- * {settingsNs, provider?, baseURL?, api?, apiKey?} with only non-blank
- * optional fields. [apiKey] is the not-yet-saved key draft, sent once so the
- * host can discover with it — callers must not log or persist it.
+ * Builds an `llm.discoverModels` payload: {settingsNs, provider?, baseURL?,
+ * api?} with only non-blank optional fields. The unsaved API-key draft is
+ * never included: discovery runs with the host's stored credentials, and
+ * any host failure surfaces to the caller as-is.
  */
 fun discoverModelsPayload(
   settingsNs: String,
   provider: String?,
   baseURL: String?,
   api: String?,
-  apiKey: String?,
 ): JsonObject = buildJsonObject {
   put("settingsNs", settingsNs.trim())
   if (!provider.isNullOrBlank()) put("provider", provider.trim())
   if (!baseURL.isNullOrBlank()) put("baseURL", baseURL.trim())
   if (!api.isNullOrBlank()) put("api", api.trim())
-  if (!apiKey.isNullOrBlank()) put("apiKey", apiKey.trim())
 }
 
 /**
@@ -524,4 +524,64 @@ fun addDiscoveredModels(
     )
   }
   return out
+}
+
+// ---------------------------------------------------------------------------
+// Phased save reporting (settings.mutate first, then credentials.set/unset)
+// ---------------------------------------------------------------------------
+
+/** Outcome of one provider save, split by which phase committed. */
+enum class ModelSettingsSaveOutcome {
+  /** Every attempted phase committed. */
+  SUCCESS,
+
+  /** settings.mutate failed: nothing was committed; the key phase never ran. */
+  SETTINGS_FAILED,
+
+  /**
+   * settings.mutate committed but the credential write failed afterwards.
+   * The settings change IS live on the host, so this must never be reported
+   * as a plain failure (a blind retry would re-apply the same diff).
+   */
+  PARTIAL_KEY_FAILED,
+
+  /** No settings ops were involved and the credential write failed. */
+  KEY_FAILED,
+}
+
+/**
+ * Classifies a phased save from its phase results. [settingsError] non-null
+ * means the mutate phase failed (total failure, key phase must not run).
+ * [keyError] non-null after a committed mutate is a PARTIAL success; after
+ * a key-only save it is a plain key failure.
+ */
+fun modelSettingsSaveOutcome(
+  hasSettingsOps: Boolean,
+  settingsError: String?,
+  hasKeyAction: Boolean,
+  keyError: String?,
+): ModelSettingsSaveOutcome = when {
+  settingsError != null -> ModelSettingsSaveOutcome.SETTINGS_FAILED
+  keyError != null && hasKeyAction && hasSettingsOps -> ModelSettingsSaveOutcome.PARTIAL_KEY_FAILED
+  keyError != null && hasKeyAction -> ModelSettingsSaveOutcome.KEY_FAILED
+  else -> ModelSettingsSaveOutcome.SUCCESS
+}
+
+/**
+ * User-facing report for a phased save: a notice on full success, a distinct
+ * partial-success message when settings committed but the key write failed,
+ * and the host error as-is for total failures. Null only when there is
+ * nothing to report (see [modelSettingsSaveOutcome]).
+ */
+fun modelSettingsSaveMessage(
+  outcome: ModelSettingsSaveOutcome,
+  settingsError: String?,
+  keyError: String?,
+): String? = when (outcome) {
+  ModelSettingsSaveOutcome.SUCCESS -> "Provider settings saved."
+  ModelSettingsSaveOutcome.SETTINGS_FAILED -> settingsError ?: "Save failed"
+  ModelSettingsSaveOutcome.PARTIAL_KEY_FAILED ->
+    "Settings saved; key could not be saved: ${keyError ?: "unknown error"}"
+  ModelSettingsSaveOutcome.KEY_FAILED ->
+    "Key could not be saved: ${keyError ?: "unknown error"}"
 }

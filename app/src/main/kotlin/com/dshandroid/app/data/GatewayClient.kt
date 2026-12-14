@@ -1111,29 +1111,40 @@ class GatewayClient(
 
   // -- spec #20 ticket 13: composer @ resolution -------------------------------
 
-  override suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference> =
-    parseFileReferences(
-      rpc(
-        "fileReferences.list",
-        buildJsonObject {
-          put("sessionId", sessionId)
-          put("query", query)
-        },
-        timeoutMs = 12_000,
-      ),
+  override suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference> {
+    val value = rpc(
+      "fileReferences.list",
+      buildJsonObject {
+        put("sessionId", sessionId)
+        put("query", query)
+      },
+      timeoutMs = 12_000,
     )
+    // An RPC success with an unusable body shape is a failed source, not an
+    // empty answer: throw so the caller falls back to /fs/list. A genuine
+    // empty JSON array parses to an empty list and never falls back.
+    return parseFileReferencesOrNull(value)
+      ?: throw GatewayException(
+        code = "bad-file-references-response",
+        message = "fileReferences.list response has no usable result array",
+      )
+  }
 
-  override suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate> =
-    parseSessionCandidates(
-      rpc(
-        "sessionReferenceResolver.candidates",
-        buildJsonObject {
-          put("sessionId", sessionId)
-          put("query", query)
-        },
-        timeoutMs = 12_000,
-      ),
+  override suspend fun sessionCandidates(sessionId: String, query: String): List<AtSessionCandidate> {
+    val value = rpc(
+      "sessionReferenceResolver.candidates",
+      buildJsonObject {
+        put("sessionId", sessionId)
+        put("query", query)
+      },
+      timeoutMs = 12_000,
     )
+    return parseSessionCandidatesOrNull(value)
+      ?: throw GatewayException(
+        code = "bad-session-candidates-response",
+        message = "sessionReferenceResolver.candidates response has no usable result array",
+      )
+  }
 
   // -- spec #20 ticket 16: model settings (edit) ------------------------------
 
@@ -1177,13 +1188,13 @@ class GatewayClient(
     provider: String?,
     baseURL: String?,
     api: String?,
-    apiKey: String?,
   ): List<DiscoveredModel> {
     require(settingsNs.isNotBlank()) { "llm.discoverModels requires a settings namespace" }
+    // No apiKey field: the unsaved key draft is never forwarded to discovery.
     return parseDiscoveredModels(
       rpc(
         "llm.discoverModels",
-        discoverModelsPayload(settingsNs, provider, baseURL, api, apiKey),
+        discoverModelsPayload(settingsNs, provider, baseURL, api),
       ),
     )
   }

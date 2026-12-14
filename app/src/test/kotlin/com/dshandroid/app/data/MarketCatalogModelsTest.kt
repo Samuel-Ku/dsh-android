@@ -20,6 +20,20 @@ class MarketCatalogModelsTest {
   private val json = Json { ignoreUnknownKeys = true }
   private fun el(text: String): JsonElement = json.parseToJsonElement(text)
 
+  // -- market sort enum (UI-state layer; wire stays String) -----------------------
+
+  @Test fun marketSortWireValuesAndParsing() {
+    assertEquals("index", MarketSort.INDEX.wire)
+    assertEquals("relevance", MarketSort.RELEVANCE.wire)
+    assertEquals("published", MarketSort.PUBLISHED.wire)
+    assertEquals(MarketSort.INDEX, MarketSort.fromWire("index"))
+    assertEquals(MarketSort.RELEVANCE, MarketSort.fromWire(" Relevance "))
+    assertEquals(MarketSort.PUBLISHED, MarketSort.fromWire("PUBLISHED"))
+    assertNull(MarketSort.fromWire(""))
+    assertNull(MarketSort.fromWire(null))
+    assertNull(MarketSort.fromWire("bogus"))
+  }
+
   // -- market indexes ---------------------------------------------------------
 
   @Test fun marketIndexesLiveEmptyShape() {

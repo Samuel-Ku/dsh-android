@@ -78,6 +78,37 @@ class HandoffContextModelsTest {
     assertFalse(shouldShowHandoffContinue(own, "Pixel 8", now))
   }
 
+  @Test fun clientIdDecidesIdentityWhenPresentOnBothSides() {
+    // Same device model label, different installs: must NOT suppress the card.
+    val sameModelOtherInstall = HandoffPointer("s", device = "Pixel 8", clientId = "other-install", at = now - 1000)
+    assertFalse(isHandoffFromThisDevice(sameModelOtherInstall, "Pixel 8", "my-install"))
+    assertTrue(shouldShowHandoffContinue(sameModelOtherInstall, "Pixel 8", "my-install", now))
+    // Own install under a different label (renamed/multi-profile): suppressed.
+    val ownInstall = HandoffPointer("s", device = "Something Else", clientId = "my-install", at = now - 1000)
+    assertTrue(isHandoffFromThisDevice(ownInstall, "Pixel 8", "my-install"))
+    assertFalse(shouldShowHandoffContinue(ownInstall, "Pixel 8", "my-install", now))
+    // ClientId comparison is case-insensitive (UUID spellings vary by writer).
+    val ownUpper = ownInstall.copy(clientId = "MY-INSTALL")
+    assertTrue(isHandoffFromThisDevice(ownUpper, "Pixel 8", "my-install"))
+  }
+
+  @Test fun deviceLabelIsFallbackWhenClientIdAbsentOnEitherSide() {
+    // Pointer carries no clientId: label decides, as before.
+    val noClientId = HandoffPointer("s", device = "Pixel 8", at = now - 1000)
+    assertTrue(isHandoffFromThisDevice(noClientId, "Pixel 8", "my-install"))
+    assertFalse(shouldShowHandoffContinue(noClientId, "Pixel 8", "my-install", now))
+    // Own clientId unknown: label decides.
+    val foreign = HandoffPointer("s", device = "Desktop", clientId = "other-install", at = now - 1000)
+    assertTrue(shouldShowHandoffContinue(foreign, "Pixel 8", "", now))
+    assertFalse(isHandoffFromThisDevice(foreign, "Pixel 8", ""))
+    // No identity at all on our side: cannot proven foreign -> hidden.
+    val ownLabel = HandoffPointer("s", device = "Pixel 8", clientId = "other-install", at = now - 1000)
+    assertFalse(shouldShowHandoffContinue(ownLabel, " ", " ", now))
+    // ClientId alone (no device label available) still decides.
+    assertTrue(shouldShowHandoffContinue(foreign, " ", "my-install", now))
+    assertFalse(shouldShowHandoffContinue(ownLabel, " ", "other-install", now))
+  }
+
   @Test fun continueCardHiddenWhenStaleNullOrDeviceUnknown() {
     val stale = HandoffPointer("s", device = "Desktop", at = now - HANDOFF_MAX_AGE_MS - 1)
     assertFalse(shouldShowHandoffContinue(stale, "Pixel 8", now))
@@ -165,9 +196,12 @@ class HandoffContextModelsTest {
     assertEquals(ContextDetailAction.ACCEPT, contextDetailAction(12, 12, alreadyRefetched = false))
     assertEquals(ContextDetailAction.REFETCH_ONCE, contextDetailAction(13, 12, alreadyRefetched = false))
     assertEquals(ContextDetailAction.ACCEPT_STALE, contextDetailAction(13, 12, alreadyRefetched = true))
-    // Unknown either side cannot prove a mismatch: accept rather than loop.
-    assertEquals(ContextDetailAction.ACCEPT, contextDetailAction(null, 12, alreadyRefetched = false))
-    assertEquals(ContextDetailAction.ACCEPT, contextDetailAction(12, null, alreadyRefetched = false))
-    assertEquals(ContextDetailAction.ACCEPT, contextDetailAction(null, null, alreadyRefetched = true))
+    // Unknown projection revision cannot verify the detail: show it WITH the
+    // stale warning instead of silently accepting it. Same for a missing
+    // detail revision. The mismatch path above stays unchanged.
+    assertEquals(ContextDetailAction.ACCEPT_STALE, contextDetailAction(null, 12, alreadyRefetched = false))
+    assertEquals(ContextDetailAction.ACCEPT_STALE, contextDetailAction(12, null, alreadyRefetched = false))
+    assertEquals(ContextDetailAction.ACCEPT_STALE, contextDetailAction(null, null, alreadyRefetched = true))
+    assertEquals(ContextDetailAction.ACCEPT_STALE, contextDetailAction(null, 12, alreadyRefetched = true))
   }
 }

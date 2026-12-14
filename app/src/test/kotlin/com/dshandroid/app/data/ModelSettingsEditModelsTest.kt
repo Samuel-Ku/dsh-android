@@ -435,17 +435,65 @@ class ModelSettingsEditModelsTest {
   @Test fun discoverPayloadIncludesOnlyNonBlankOptionalFields() {
     assertEquals(
       """{"settingsNs":"llm-pi-ai","provider":"deepseek"}""",
-      discoverModelsPayload("llm-pi-ai", "deepseek", null, null, null).toString(),
+      discoverModelsPayload("llm-pi-ai", "deepseek", null, null).toString(),
     )
     assertEquals(
       """{"settingsNs":"llm-pi-ai","provider":"opencode-go","baseURL":"https://opencode.ai/inference/go/v1","api":"openai-completions"}""",
       discoverModelsPayload(
-        "llm-pi-ai", "opencode-go", "https://opencode.ai/inference/go/v1", "openai-completions", " ",
+        "llm-pi-ai", "opencode-go", "https://opencode.ai/inference/go/v1", "openai-completions",
       ).toString(),
     )
+    // The unsaved key draft is never a discover field (by construction) and
+    // blank optionals stay out of the payload.
+    val payload = discoverModelsPayload("llm-deepseek", " ", null, null)
+    assertEquals("""{"settingsNs":"llm-deepseek"}""", payload.toString())
+    assertFalse("apiKey" in payload)
+  }
+
+  // -- phased save reporting -------------------------------------------------------
+
+  @Test fun saveOutcomeSuccessSettingsFailureAndKeyOnlyFailure() {
     assertEquals(
-      """{"settingsNs":"llm-deepseek","apiKey":"test-key-123"}""",
-      discoverModelsPayload("llm-deepseek", " ", null, null, " test-key-123 ").toString(),
+      ModelSettingsSaveOutcome.SUCCESS,
+      modelSettingsSaveOutcome(hasSettingsOps = true, settingsError = null, hasKeyAction = true, keyError = null),
+    )
+    assertEquals(
+      ModelSettingsSaveOutcome.SUCCESS,
+      modelSettingsSaveOutcome(hasSettingsOps = false, settingsError = null, hasKeyAction = false, keyError = null),
+    )
+    // Mutate failed: total failure whatever the key phase would have done.
+    assertEquals(
+      ModelSettingsSaveOutcome.SETTINGS_FAILED,
+      modelSettingsSaveOutcome(hasSettingsOps = true, settingsError = "revision conflict", hasKeyAction = true, keyError = null),
+    )
+    // Key-only save failed: plain key failure, no settings committed.
+    assertEquals(
+      ModelSettingsSaveOutcome.KEY_FAILED,
+      modelSettingsSaveOutcome(hasSettingsOps = false, settingsError = null, hasKeyAction = true, keyError = "denied"),
+    )
+  }
+
+  @Test fun saveOutcomePartialWhenKeyFailsAfterCommittedSettings() {
+    val outcome = modelSettingsSaveOutcome(
+      hasSettingsOps = true, settingsError = null, hasKeyAction = true, keyError = "store unavailable",
+    )
+    assertEquals(ModelSettingsSaveOutcome.PARTIAL_KEY_FAILED, outcome)
+    assertEquals(
+      "Settings saved; key could not be saved: store unavailable",
+      modelSettingsSaveMessage(outcome, null, "store unavailable"),
+    )
+    // Total-failure messages stay distinct and carry the host error as-is.
+    assertEquals(
+      "revision conflict",
+      modelSettingsSaveMessage(ModelSettingsSaveOutcome.SETTINGS_FAILED, "revision conflict", null),
+    )
+    assertEquals(
+      "Key could not be saved: denied",
+      modelSettingsSaveMessage(ModelSettingsSaveOutcome.KEY_FAILED, null, "denied"),
+    )
+    assertEquals(
+      "Provider settings saved.",
+      modelSettingsSaveMessage(ModelSettingsSaveOutcome.SUCCESS, null, null),
     )
   }
 

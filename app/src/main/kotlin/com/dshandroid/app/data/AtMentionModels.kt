@@ -19,9 +19,20 @@ import kotlinx.serialization.json.JsonObject
  * caps applied) and never throws — same discipline as BacklogModels.
  */
 
+/** Host file-reference kind; [wire] is the exact wire value. */
+enum class AtFileKind(val wire: String) {
+  FILE("file"),
+  DIRECTORY("directory");
+
+  companion object {
+    /** Null for any wire value the parser must skip defensively. */
+    fun fromWire(value: String?): AtFileKind? = entries.firstOrNull { it.wire == value?.trim()?.lowercase() }
+  }
+}
+
 /** One host file-reference row. [mention] is the exact insert text. */
-data class AtFileReference(val path: String, val kind: String) {
-  val isDirectory: Boolean get() = kind == "directory"
+data class AtFileReference(val path: String, val kind: AtFileKind) {
+  val isDirectory: Boolean get() = kind == AtFileKind.DIRECTORY
   val mention: String get() = fileReferenceMention(path, kind)
   /** Display label: directories carry the trailing separator (web parity). */
   val label: String get() = if (isDirectory && !path.endsWith("/")) "$path/" else path
@@ -35,29 +46,43 @@ const val AT_SESSION_CANDIDATE_LIMIT = 20
  * empty paths and paths with control chars or quotes yield ""; directories
  * gain a trailing "/" once; whitespace paths are double-quoted.
  */
-fun fileReferenceMention(path: String, kind: String): String {
+fun fileReferenceMention(path: String, kind: AtFileKind): String {
   if (path.isEmpty() || path.any { it.code < 0x20 || it.code in 0x7f..0x9f || it == '"' }) return ""
-  val value = if (kind == "directory" && !path.endsWith("/")) "$path/" else path
+  val value = if (kind == AtFileKind.DIRECTORY && !path.endsWith("/")) "$path/" else path
   return if (value.any { it.isWhitespace() }) "@\"$value\"" else "@$value"
 }
 
-/** Parses the `fileReferences.list` value (bare JSON array). */
-fun parseFileReferences(el: JsonElement?): List<AtFileReference> {
-  val arr = el as? JsonArray ?: return emptyList()
+/** Wire-string overload kept for callers holding the raw host value. */
+fun fileReferenceMention(path: String, kindWire: String): String {
+  val kind = AtFileKind.fromWire(kindWire) ?: return ""
+  return fileReferenceMention(path, kind)
+}
+
+/**
+ * Parses the `fileReferences.list` value (bare JSON array). Returns null when
+ * the body shape is unusable (not a JSON array at all): the caller must fall
+ * back to /fs/list for this source. A genuine empty JSON array returns an
+ * empty list (host answered "nothing", web parity — no fallback).
+ */
+fun parseFileReferencesOrNull(el: JsonElement?): List<AtFileReference>? {
+  val arr = el as? JsonArray ?: return null
   val seen = HashSet<String>()
   val out = mutableListOf<AtFileReference>()
   for (item in arr) {
     if (out.size >= AT_FILE_REFERENCE_LIMIT) break
     val o = item as? JsonObject ?: continue
     val path = o.str("path") ?: continue
-    val kind = o.str("kind")?.trim()?.lowercase().orEmpty()
-    if (kind != "file" && kind != "directory") continue
+    val kind = AtFileKind.fromWire(o.str("kind")) ?: continue
     if (fileReferenceMention(path, kind).isEmpty()) continue
     if (!seen.add(path)) continue
     out += AtFileReference(path = path, kind = kind)
   }
   return out
 }
+
+/** Parses the `fileReferences.list` value; unusable shapes yield an empty list. */
+fun parseFileReferences(el: JsonElement?): List<AtFileReference> =
+  parseFileReferencesOrNull(el) ?: emptyList()
 
 /**
  * One session-mention candidate. [mention] is the host-provided insert text
@@ -79,10 +104,12 @@ data class AtSessionCandidate(
 /**
  * Parses the `sessionReferenceResolver.candidates` value (bare JSON array).
  * Only rows whose mention starts with "@" survive (web parity); the mention
- * is kept verbatim.
+ * is kept verbatim. Returns null when the body shape is unusable (not a JSON
+ * array): callers drop session rows for this source (same visible result as
+ * the pre-host composer, but kept distinct from a genuine empty array).
  */
-fun parseSessionCandidates(el: JsonElement?): List<AtSessionCandidate> {
-  val arr = el as? JsonArray ?: return emptyList()
+fun parseSessionCandidatesOrNull(el: JsonElement?): List<AtSessionCandidate>? {
+  val arr = el as? JsonArray ?: return null
   val seen = HashSet<String>()
   val out = mutableListOf<AtSessionCandidate>()
   for (item in arr) {
@@ -104,6 +131,10 @@ fun parseSessionCandidates(el: JsonElement?): List<AtSessionCandidate> {
   return out
 }
 
+/** Parses the `sessionReferenceResolver.candidates` value; unusable shapes yield an empty list. */
+fun parseSessionCandidates(el: JsonElement?): List<AtSessionCandidate> =
+  parseSessionCandidatesOrNull(el) ?: emptyList()
+
 // ---------------------------------------------------------------------------
 // Composer suggestion merge (host first, directory listing as fallback)
 // ---------------------------------------------------------------------------
@@ -123,11 +154,13 @@ const val AT_MENTION_SUGGESTION_LIMIT = 10
 /**
  * Merges host `@` resolution with the /fs/list fallback (spec #20 ticket 13).
  *
- * A `null` host list means that source failed (RPC error/timeout) and falls
+ * A `null` host list means that source failed (RPC error/timeout, or an RPC
+ * success whose body shape was unusable — see the `*OrNull` parsers) and falls
  * back independently: files fall back to [fsEntries] filtered exactly like
  * the pre-host composer (name/path contains the query, "@"+path insert);
  * sessions have no listing fallback. A non-null (even empty) host list is a
- * successful answer and never triggers the fallback. Result order mirrors
+ * successful answer (a genuine empty JSON array from the host) and never
+ * triggers the fallback. Result order mirrors
  * the web client: host files first, then session mentions; inserts are
  * deduped and the list is capped at [limit].
  */

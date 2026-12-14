@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import com.dshandroid.app.data.ContextDetail
 import com.dshandroid.app.data.ContextEventRow
 import java.text.SimpleDateFormat
@@ -58,39 +60,32 @@ fun ContextDetailSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_context_details),
+          text = stringResource(R.string.sheet_context_details),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       if (stale) {
         Text(
-          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.context_detail_stale),
+          text = stringResource(R.string.context_detail_stale),
           color = MaterialTheme.colorScheme.error,
           style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
       }
 
-      error?.takeIf { it.isNotBlank() }?.let { errorText ->
-        Text(
-          text = errorText,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
+      SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
       detail?.head?.let { head ->
         val parts = listOfNotNull(
           head.model?.takeIf { it.isNotBlank() },
           head.provider?.takeIf { it.isNotBlank() },
-          head.totalTokens?.let { "$it tokens" },
-          head.contextWindow?.let { "/ $it" },
+          head.totalTokens?.let { total -> stringResource(R.string.context_tokens_format, total) },
+          head.contextWindow?.let { window -> stringResource(R.string.context_window_format, window) },
         )
         if (parts.isNotEmpty()) {
           Text(
@@ -111,7 +106,7 @@ fun ContextDetailSheet(
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
             Text(
-              text = "Loading context details…",
+              text = stringResource(R.string.context_loading_details),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -120,7 +115,7 @@ fun ContextDetailSheet(
 
         detail == null -> {
           Text(
-            text = "No context detail loaded.",
+            text = stringResource(R.string.context_none_loaded),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
@@ -129,7 +124,7 @@ fun ContextDetailSheet(
 
         detail.events.isEmpty() -> {
           Text(
-            text = "No compaction, pruning or injection records yet.",
+            text = stringResource(R.string.context_no_records),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
@@ -151,7 +146,7 @@ fun ContextDetailSheet(
                   CircularProgressIndicator(Modifier.size(18.dp))
                   Spacer(Modifier.width(12.dp))
                   Text(
-                    text = "Loading…",
+                    text = stringResource(R.string.common_loading),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -173,7 +168,7 @@ private fun ContextEventItem(row: ContextEventRow) {
   val timeText = remember(row.timeMs) { formatContextTime(row.timeMs) }
   val detailLine = listOfNotNull(
     row.name.takeIf { it.isNotBlank() },
-    row.tokens?.let { "$it tokens" },
+    row.tokens?.let { tokens -> stringResource(R.string.context_tokens_format, tokens) },
   ).joinToString(" · ")
 
   Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -204,14 +199,17 @@ private fun ContextEventItem(row: ContextEventRow) {
   }
 }
 
-private fun contextKindLabel(kind: String): String = when (kind) {
-  "compaction" -> "Compaction"
-  "prune" -> "Pruning"
-  "inject" -> "Inject"
-  "model" -> "Model change"
-  "mode" -> "Mode change"
-  else -> kind
-}
+@Composable
+private fun contextKindLabel(kind: String): String = stringResource(
+  when (kind) {
+    "compaction" -> R.string.context_kind_compaction
+    "prune" -> R.string.context_kind_prune
+    "inject" -> R.string.context_kind_inject
+    "model" -> R.string.context_kind_model
+    "mode" -> R.string.context_kind_mode
+    else -> return kind
+  },
+)
 
 private fun formatContextTime(ms: Long?): String? =
   ms?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(it)) }

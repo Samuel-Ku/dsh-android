@@ -196,7 +196,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("Prompt queue") }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
                             DropdownMenuItem(text = { Text("Session note") }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
                             DropdownMenuItem(text = { Text("Session cost") }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
-                            DropdownMenuItem(text = { Text("Context details") }, onClick = { menuOpen = false; vm.loadContextDetail(sessionId); contextOpen = true })
+                            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_context_details)) }, onClick = { menuOpen = false; vm.loadContextDetail(sessionId); contextOpen = true })
                             DropdownMenuItem(text = { Text(if (state.exportLoading) "Exporting…" else "Export session (.zip)") }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
                             DropdownMenuItem(text = { Text("Task board & teams") }, onClick = {
                                 menuOpen = false

@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import com.dshandroid.app.data.SessionSummary
 import com.dshandroid.app.data.WorkspaceMgmtInfo
 import com.dshandroid.app.data.removeWorkspaceConfirmation
@@ -37,7 +39,7 @@ import com.dshandroid.app.data.workspaceImpact
 
 /**
  * Workspace management (spec #20 ticket 14): rename, registration removal
- * with an impact confirmation, and move-to-top reordering — all written to
+ * with an impact confirmation, and one-step / move-to-top reordering — all written to
  * the host registry, with the client-local order re-synced from host order
  * on refresh. Removal deletes the registration only: directories, files and
  * conversation history on disk are untouched.
@@ -58,6 +60,8 @@ fun WorkspaceMgmtSheet(
   onRemove: (String) -> Unit,
   onMoveWorkspaceTop: (String) -> Unit,
   onMoveSessionTop: (String, String) -> Unit,
+  onMoveWorkspaceStep: (String, Boolean) -> Unit = { _, _ -> },
+  onMoveSessionStep: (String, String, Boolean) -> Unit = { _, _, _ -> },
   onOpenSession: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -75,28 +79,24 @@ fun WorkspaceMgmtSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Manage workspaces", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.sheet_workspace_mgmt), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           Text(
-            "Rename and removal are written to the Host. Removal deletes the registration only — " +
-              "not directories, files or conversation history. Order shown is the Host order.",
+            stringResource(R.string.ws_mgmt_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 3,
           )
         }
-        TextButton(onClick = onRefresh, enabled = !loading && busyId == null) { Text("Refresh") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading && busyId == null) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
-      error?.let {
-        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
-      }
+      SheetErrorText(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
       feedback?.let {
         Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
       }
       if (loading) {
-        Text("Loading workspaces…", modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(stringResource(R.string.ws_loading), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       HorizontalDivider()
@@ -108,7 +108,7 @@ fun WorkspaceMgmtSheet(
         if (!loading && workspaces.isEmpty()) {
           item(key = "__empty__", contentType = "empty") {
             Text(
-              "No registered workspaces.",
+              stringResource(R.string.ws_none),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -135,9 +135,17 @@ fun WorkspaceMgmtSheet(
                   color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                   buildString {
-                    append("${impact.total} ${if (impact.total == 1) "conversation" else "conversations"}")
-                    if (impact.archivedCount > 0) append(" · ${impact.archivedCount} archived")
-                    if (impact.pinnedCount > 0) append(" · ${impact.pinnedCount} pinned")
+                    append(
+                      stringResource(
+                        R.string.ws_conversations_count,
+                        impact.total,
+                        stringResource(
+                          if (impact.total == 1) R.string.ws_conversation_word else R.string.ws_conversations_word,
+                        ),
+                      ),
+                    )
+                    if (impact.archivedCount > 0) append(stringResource(R.string.ws_archived_suffix, impact.archivedCount))
+                    if (impact.pinnedCount > 0) append(stringResource(R.string.ws_pinned_suffix, impact.pinnedCount))
                   },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -151,21 +159,29 @@ fun WorkspaceMgmtSheet(
               TextButton(
                 onClick = { renameTarget = ws; renameText = ws.title },
                 enabled = busyId == null,
-              ) { Text("Rename") }
+              ) { Text(stringResource(R.string.ws_rename_btn)) }
+              TextButton(
+                onClick = { onMoveWorkspaceStep(ws.workspaceId, true) },
+                enabled = index > 0 && busyId == null,
+              ) { Text(stringResource(R.string.ws_move_up)) }
+              TextButton(
+                onClick = { onMoveWorkspaceStep(ws.workspaceId, false) },
+                enabled = index < workspaces.lastIndex && busyId == null,
+              ) { Text(stringResource(R.string.ws_move_down)) }
               TextButton(
                 onClick = { onMoveWorkspaceTop(ws.workspaceId) },
                 enabled = index > 0 && busyId == null,
-              ) { Text("Move to top") }
+              ) { Text(stringResource(R.string.ws_move_top)) }
               TextButton(
                 onClick = { removeTarget = ws },
                 enabled = busyId == null,
-              ) { Text("Remove registration", color = MaterialTheme.colorScheme.error) }
+              ) { Text(stringResource(R.string.ws_remove_btn), color = MaterialTheme.colorScheme.error) }
             }
             if (isOpen) {
               val orderedSessions = ws.sessionIds.mapNotNull { sessionsById[it] }
               if (orderedSessions.isEmpty()) {
                 Text(
-                  "No conversations accounted to this workspace.",
+                  stringResource(R.string.ws_no_conversations),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(start = 24.dp, bottom = 6.dp),
@@ -177,26 +193,34 @@ fun WorkspaceMgmtSheet(
                   modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp),
                 ) {
                   Text(
-                    (if (session.running) "● " else "") + session.title.ifBlank { "Untitled session" },
+                    (if (session.running) "● " else "") + session.title.ifBlank { stringResource(R.string.common_untitled_session) },
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clickable { onOpenSession(session.sessionId) }.padding(vertical = 6.dp),
                   )
                   if (session.sessionId in archivedIds) {
-                    Text("archived", style = MaterialTheme.typography.labelSmall,
+                    Text(stringResource(R.string.ws_archived_label), style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                       modifier = Modifier.padding(horizontal = 4.dp))
                   }
                   if (session.sessionId in pinnedIds) {
-                    Text("pinned", style = MaterialTheme.typography.labelSmall,
+                    Text(stringResource(R.string.ws_pinned_label), style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                       modifier = Modifier.padding(horizontal = 4.dp))
                   }
                   TextButton(
+                    onClick = { onMoveSessionStep(ws.workspaceId, session.sessionId, true) },
+                    enabled = sIndex > 0 && busyId == null,
+                  ) { Text("↑") }
+                  TextButton(
+                    onClick = { onMoveSessionStep(ws.workspaceId, session.sessionId, false) },
+                    enabled = sIndex < orderedSessions.lastIndex && busyId == null,
+                  ) { Text("↓") }
+                  TextButton(
                     onClick = { onMoveSessionTop(ws.workspaceId, session.sessionId) },
                     enabled = sIndex > 0 && busyId == null,
-                  ) { Text("↑ Top") }
+                  ) { Text(stringResource(R.string.ws_move_session_top)) }
                 }
               }
             }
@@ -210,7 +234,7 @@ fun WorkspaceMgmtSheet(
     val validation = validateWorkspaceTitle(renameText, workspaces, ws.workspaceId)
     AlertDialog(
       onDismissRequest = { renameTarget = null },
-      title = { Text("Rename workspace") },
+      title = { Text(stringResource(R.string.ws_rename_title)) },
       text = {
         Column {
           Text(ws.name, style = MaterialTheme.typography.bodySmall,
@@ -218,14 +242,13 @@ fun WorkspaceMgmtSheet(
           OutlinedTextField(
             value = renameText,
             onValueChange = { renameText = it },
-            label = { Text("Workspace name") },
+            label = { Text(stringResource(R.string.ws_name_label)) },
             singleLine = true,
             isError = !validation.ok,
             modifier = Modifier.fillMaxWidth(),
           )
           if (!validation.ok) {
-            Text(validation.message, color = MaterialTheme.colorScheme.error,
-              style = MaterialTheme.typography.bodySmall)
+            SheetErrorText(validation.message)
           }
         }
       },
@@ -233,9 +256,9 @@ fun WorkspaceMgmtSheet(
         TextButton(
           onClick = { onRename(ws.workspaceId, renameText); renameTarget = null },
           enabled = validation.ok && busyId == null,
-        ) { Text("Rename") }
+        ) { Text(stringResource(R.string.ws_rename_btn)) }
       },
-      dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.common_cancel)) } },
     )
   }
 
@@ -253,7 +276,7 @@ fun WorkspaceMgmtSheet(
           enabled = busyId == null,
         ) { Text(confirmation.confirmLabel, color = MaterialTheme.colorScheme.error) }
       },
-      dismissButton = { TextButton(onClick = { removeTarget = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { removeTarget = null }) { Text(stringResource(R.string.common_cancel)) } },
     )
   }
 }

@@ -295,3 +295,38 @@ fun removeWorkspaceConfirmation(workspace: WorkspaceMgmtInfo, impact: WorkspaceI
  */
 fun firstOtherId(orderedIds: List<String>, movingId: String): String? =
   orderedIds.firstOrNull { it != movingId }
+
+// ---------------------------------------------------------------------------
+// One-step reorder anchors (move up/down by one position)
+// ---------------------------------------------------------------------------
+
+/**
+ * Insert-before anchor for a one-step reorder: [beforeId] null means append
+ * at the end (the host's omitted-anchor semantics). A null return from
+ * [reorderAnchor] means the move is a no-op in that direction.
+ */
+data class ReorderAnchor(val beforeId: String?)
+
+/**
+ * Anchor that moves [movingId] exactly one position in [orderedIds]:
+ * - up: insert before the immediate predecessor (no-op when already first);
+ * - down: insert before the entry after the immediate successor, or append
+ *   (null anchor) when the successor is last (no-op when already last).
+ * Null when [movingId] is absent or already at the boundary in that
+ * direction. ReorderAnchor(null) is the append case, distinct from no-op.
+ */
+fun reorderAnchor(orderedIds: List<String>, movingId: String, moveUp: Boolean): ReorderAnchor? {
+  val index = orderedIds.indexOf(movingId)
+  if (index < 0) return null
+  return if (moveUp) {
+    if (index == 0) null else ReorderAnchor(orderedIds[index - 1])
+  } else {
+    if (index == orderedIds.lastIndex) {
+      null
+    } else if (index + 2 < orderedIds.size) {
+      ReorderAnchor(orderedIds[index + 2])
+    } else {
+      ReorderAnchor(null)
+    }
+  }
+}

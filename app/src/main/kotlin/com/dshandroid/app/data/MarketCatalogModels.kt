@@ -62,6 +62,23 @@ private fun marketLocalizedText(el: JsonElement?): String? = when (el) {
   else -> null
 }
 
+/**
+ * Market sort order at the UI-state layer; [wire] stays a plain string on
+ * the GatewayApi seam (the market endpoint takes `sort=` verbatim).
+ * A null sort in UI state means auto (relevance with a query, index order
+ * otherwise — web parity, resolved by the caller).
+ */
+enum class MarketSort(val wire: String) {
+  INDEX("index"),
+  RELEVANCE("relevance"),
+  PUBLISHED("published");
+
+  companion object {
+    /** Null for blank/unknown wire values (callers treat null as auto). */
+    fun fromWire(value: String?): MarketSort? = entries.firstOrNull { it.wire == value?.trim()?.lowercase() }
+  }
+}
+
 /** One market index source; a non-null [code] marks it unusable (web parity). */
 data class MarketIndex(
   val url: String,

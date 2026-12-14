@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import com.dshandroid.app.data.DiscoveredModel
 import com.dshandroid.app.data.EditableProviderModel
 import com.dshandroid.app.data.ModelProviderRow
@@ -57,7 +59,8 @@ import com.dshandroid.app.data.providerEditValidationError
  * the editor (ticket #16): base URL / protocol / models+reasoning editing,
  * masked API-key entry (the typed key lives only in this composable's local
  * state until the confirmed save forwards it once to the ViewModel — it is
- * never rendered again, logged, or persisted), model discovery with
+ * never rendered again, logged, or persisted; discovery deliberately does
+ * not forward the unsaved draft), model discovery with
  * explicit-selection add, and a per-save confirmation dialog summarizing
  * the changed fields before anything is written. Revision conflicts come
  * back as [editError] hard errors; the editor stays open with its local
@@ -83,7 +86,7 @@ fun ModelSettingsSheet(
   discoveredFor: String? = null,
   discoverBusy: Boolean = false,
   discoverError: String? = null,
-  onDiscover: (ProviderEditDraft, String, String, String?) -> Unit = { _, _, _, _ -> },
+  onDiscover: (ProviderEditDraft, String, String) -> Unit = { _, _, _ -> },
   onSaveEdit: (ProviderEditDraft, String?, Boolean) -> Unit = { _, _, _ -> },
   onClearDiscovered: () -> Unit = {},
   onClearEditFeedback: () -> Unit = {},
@@ -106,23 +109,16 @@ fun ModelSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_models_providers),
+          text = stringResource(R.string.sheet_models_providers),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh) { Text("↻ Refresh") }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
-      error?.let { errorText ->
-        Text(
-          text = errorText,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
+      SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
       if (loading && snapshot == null) {
         Row(
@@ -132,23 +128,21 @@ fun ModelSettingsSheet(
         ) {
           CircularProgressIndicator(Modifier.size(20.dp))
           Text(
-            text = "Loading…",
+            text = stringResource(R.string.common_loading),
             style = MaterialTheme.typography.bodyMedium,
           )
         }
       } else if (snapshot == null || snapshot.rows.isEmpty()) {
         Text(
-          text = if (loading) "Loading…" else "No providers reported by this host.",
+          text = if (loading) stringResource(R.string.common_loading) else stringResource(R.string.models_no_providers),
           style = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
       } else {
         Text(
-          text = if (snapshot.writable) {
-            "Edit provider endpoint, models and API key — every save is confirmed first."
-          } else {
-            "Read-only on this host."
-          },
+          text = stringResource(
+            if (snapshot.writable) R.string.models_edit_intro else R.string.models_read_only,
+          ),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -180,8 +174,8 @@ fun ModelSettingsSheet(
                   discoveredModels = if (discoveredFor == row.provider) discoveredModels else emptyList(),
                   discoverBusy = discoverBusy && discoveredFor == row.provider,
                   discoverError = if (discoveredFor == row.provider) discoverError else null,
-                  onDiscover = { baseURL, api, apiKeyDraft ->
-                    onDiscover(currentDraft, baseURL, api, apiKeyDraft)
+                  onDiscover = { baseURL, api ->
+                    onDiscover(currentDraft, baseURL, api)
                   },
                   onSave = { edited, keyDraft, clearKey -> onSaveEdit(edited, keyDraft, clearKey) },
                   onConsumeDiscovered = onClearDiscovered,
@@ -224,13 +218,13 @@ private fun ModelProviderRowCard(
         )
         if (row.active) {
           Text(
-            text = "Active",
+            text = stringResource(R.string.models_active),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
           )
         }
         if (onEdit != null) {
-          TextButton(onClick = onEdit) { Text("Edit") }
+          TextButton(onClick = onEdit) { Text(stringResource(R.string.models_edit_btn)) }
         }
       }
       Text(
@@ -238,30 +232,30 @@ private fun ModelProviderRowCard(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      ModelSettingLine("Configured", if (row.configured) "Yes" else "No")
+      ModelSettingLine(stringResource(R.string.models_configured), if (row.configured) stringResource(R.string.models_yes) else stringResource(R.string.models_no))
       ModelSettingLine(
-        "Key",
+        stringResource(R.string.models_key_label),
         when (row.credentialPresent) {
-          true -> "Set"
-          false -> "Missing"
-          null -> if (row.keyRef != null) "Unknown" else "—"
+          true -> stringResource(R.string.models_key_set)
+          false -> stringResource(R.string.models_key_missing)
+          null -> if (row.keyRef != null) stringResource(R.string.models_key_unknown) else "—"
         },
       )
-      row.baseURL?.let { ModelSettingLine("Endpoint", it) }
-      row.api?.let { ModelSettingLine("Protocol", it) }
+      row.baseURL?.let { ModelSettingLine(stringResource(R.string.models_endpoint_label), it) }
+      row.api?.let { ModelSettingLine(stringResource(R.string.models_protocol_label), it) }
       if (row.models.isNotEmpty()) {
         val shown = row.models.take(12).joinToString(", ") { model ->
           if (model.name != null) "${model.id} · ${model.name}" else model.id
         }
-        val suffix = if (row.models.size > 12) " (+${row.models.size - 12} more)" else ""
-        ModelSettingLine("Models", shown + suffix)
+        val suffix = if (row.models.size > 12) stringResource(R.string.models_more_suffix, row.models.size - 12) else ""
+        ModelSettingLine(stringResource(R.string.models_label), shown + suffix)
       }
       val meta = listOfNotNull(
-        row.revision?.let { "rev $it" },
-        row.applies?.let { "applies: $it" },
+        row.revision?.let { rev -> stringResource(R.string.models_rev_format, rev) },
+        row.applies?.let { applies -> stringResource(R.string.models_applies_format, applies) },
       )
       if (meta.isNotEmpty()) {
-        ModelSettingLine("Settings", meta.joinToString(" · "))
+        ModelSettingLine(stringResource(R.string.models_settings_label), meta.joinToString(" · "))
       }
       editor()
     }
@@ -287,7 +281,7 @@ private fun ModelSettingLine(label: String, value: String) {
  * Provider editor (ticket #16). All edits — including the masked API-key
  * draft — live in local composable state and are disposed when the editor
  * closes; only the confirmed save forwards them (key once, to
- * credentials.set / llm.discoverModels) via callbacks.
+ * credentials.set via callbacks; discovery never forwards the key draft).
  */
 @Composable
 private fun ModelProviderEditor(
@@ -298,7 +292,7 @@ private fun ModelProviderEditor(
   discoveredModels: List<DiscoveredModel>,
   discoverBusy: Boolean,
   discoverError: String?,
-  onDiscover: (baseURL: String, api: String, apiKeyDraft: String?) -> Unit,
+  onDiscover: (baseURL: String, api: String) -> Unit,
   onSave: (draft: ProviderEditDraft, keyDraft: String?, clearKey: Boolean) -> Unit,
   onConsumeDiscovered: () -> Unit,
   onClose: () -> Unit,
@@ -315,6 +309,7 @@ private fun ModelProviderEditor(
   }
 
   val readOnly = !writable || saving
+  val readOnlyText = stringResource(R.string.models_read_only)
   fun editedDraft(): ProviderEditDraft = draft.copy(baseURL = baseURL, api = api, models = models)
   val pendingKeyPresent = keyDraft.isNotBlank()
   val clearKeyEffective = !pendingKeyPresent && clearKey && draft.keyConfigured == true
@@ -324,13 +319,13 @@ private fun ModelProviderEditor(
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Text(
-      text = "Edit ${draft.displayName}",
+      text = stringResource(R.string.models_edit_title, draft.displayName),
       style = MaterialTheme.typography.titleSmall,
       fontWeight = FontWeight.SemiBold,
     )
     if (!writable) {
       Text(
-        text = "Read-only on this host.",
+        text = stringResource(R.string.models_read_only),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -344,7 +339,11 @@ private fun ModelProviderEditor(
         if (it.isNotEmpty()) clearKey = false
       },
       label = {
-        Text(if (draft.keyConfigured == true) "API key (stored — enter to replace)" else "API key")
+        Text(
+          stringResource(
+            if (draft.keyConfigured == true) R.string.models_api_key_label_stored else R.string.models_api_key_label,
+          ),
+        )
       },
       visualTransformation = PasswordVisualTransformation(),
       singleLine = true,
@@ -352,11 +351,11 @@ private fun ModelProviderEditor(
       modifier = Modifier.fillMaxWidth(),
     )
     if (draft.keyConfigured == true && !readOnly) {
-      TextButton(onClick = { keyDraft = ""; clearKey = true }) { Text("Clear stored key") }
+      TextButton(onClick = { keyDraft = ""; clearKey = true }) { Text(stringResource(R.string.models_clear_key_btn)) }
     }
     if (clearKeyEffective) {
       Text(
-        text = "The stored API key will be cleared on save.",
+        text = stringResource(R.string.models_key_will_clear),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -365,7 +364,7 @@ private fun ModelProviderEditor(
     OutlinedTextField(
       value = baseURL,
       onValueChange = { baseURL = it },
-      label = { Text("Base URL") },
+      label = { Text(stringResource(R.string.models_base_url_label)) },
       singleLine = true,
       enabled = !readOnly,
       modifier = Modifier.fillMaxWidth(),
@@ -375,7 +374,7 @@ private fun ModelProviderEditor(
       OutlinedTextField(
         value = api,
         onValueChange = { api = it },
-        label = { Text("Protocol (api)") },
+        label = { Text(stringResource(R.string.models_api_label)) },
         singleLine = true,
         enabled = !readOnly,
         modifier = Modifier.fillMaxWidth(),
@@ -385,35 +384,29 @@ private fun ModelProviderEditor(
     // Model catalog with per-model reasoning efforts.
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        text = "Models",
+        text = stringResource(R.string.models_label),
         style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.weight(1f),
       )
       TextButton(
-        onClick = { onDiscover(baseURL, api, keyDraft) },
+        onClick = { onDiscover(baseURL, api) },
         enabled = !readOnly && !discoverBusy,
-      ) { Text(if (discoverBusy) "Fetching…" else "Fetch models") }
+      ) { Text(stringResource(if (discoverBusy) R.string.models_fetching else R.string.models_fetch_btn)) }
       TextButton(
         onClick = { models = models + EditableProviderModel(id = "") },
         enabled = !readOnly,
-      ) { Text("+ Add model") }
+      ) { Text(stringResource(R.string.models_add_model)) }
     }
     if (discoverBusy) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(16.dp))
-        Text("Asking provider for its model list…", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.models_discovering), style = MaterialTheme.typography.bodySmall)
       }
     }
-    discoverError?.let { discoverText ->
-      Text(
-        text = discoverText,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-      )
-    }
+    SheetErrorText(discoverError)
     if (discoveredModels.isNotEmpty()) {
       Text(
-        text = "Discovered — select models to add:",
+        text = stringResource(R.string.models_discovered_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -447,12 +440,12 @@ private fun ModelProviderEditor(
           onConsumeDiscovered()
         },
         enabled = !readOnly && selectedDiscovered.isNotEmpty(),
-      ) { Text("Add selected (${selectedDiscovered.size})") }
+      ) { Text(stringResource(R.string.models_add_selected, selectedDiscovered.size)) }
     }
 
     if (models.isEmpty()) {
       Text(
-        text = "No models in this provider's profile.",
+        text = stringResource(R.string.models_no_models_profile),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -468,13 +461,7 @@ private fun ModelProviderEditor(
       )
     }
 
-    (editError ?: localError)?.let { errorText ->
-      Text(
-        text = errorText,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-      )
-    }
+    SheetErrorText(editError ?: localError)
 
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -482,18 +469,20 @@ private fun ModelProviderEditor(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
-        text = if (draft.applies == "restart") "May require restart" else "Applies live",
+        text = stringResource(
+          if (draft.applies == "restart") R.string.models_applies_restart_short else R.string.models_applies_live_short,
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.weight(1f),
       )
       if (saving) CircularProgressIndicator(Modifier.size(16.dp))
-      TextButton(onClick = onClose, enabled = !saving) { Text("Cancel") }
+      TextButton(onClick = onClose, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
       TextButton(
         onClick = {
           val edited = editedDraft()
           val validation = when {
-            !writable -> "Read-only on this host."
+            !writable -> readOnlyText
             else -> providerEditValidationError(edited, pendingKeyPresent)
           }
           val ops = if (validation == null) buildProviderSettingsOps(edited, pendingKeyPresent) else emptyList()
@@ -507,7 +496,7 @@ private fun ModelProviderEditor(
           }
         },
         enabled = !readOnly,
-      ) { Text(if (saving) "Saving…" else "Save") }
+      ) { Text(stringResource(if (saving) R.string.models_saving else R.string.models_save_btn)) }
     }
   }
 
@@ -516,25 +505,23 @@ private fun ModelProviderEditor(
     val changedFields = buildProviderSettingsOps(edited, pendingKeyPresent).map { it.path.last() }
     AlertDialog(
       onDismissRequest = { confirmOpen = false },
-      title = { Text("Save provider settings?") },
+      title = { Text(stringResource(R.string.models_save_confirm_title)) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text("${draft.displayName} (${draft.provider})")
+          Text(stringResource(R.string.models_provider_line, draft.displayName, draft.provider))
           if (changedFields.isNotEmpty()) {
-            Text("Changed: ${changedFields.joinToString(", ")}")
+            Text(stringResource(R.string.models_changed_format, changedFields.joinToString(", ")))
           }
           when {
-            pendingKeyPresent -> Text("A new API key will be stored on the host.")
-            clearKeyEffective -> Text("The stored API key will be cleared on the host.")
+            pendingKeyPresent -> Text(stringResource(R.string.models_confirm_key_set))
+            clearKeyEffective -> Text(stringResource(R.string.models_confirm_key_clear))
           }
           Text(
-            if (draft.applies == "restart") {
-              "This namespace may require a restart to take effect."
-            } else {
-              "This change applies live."
-            },
+            stringResource(
+              if (draft.applies == "restart") R.string.models_confirm_restart else R.string.models_confirm_live,
+            ),
           )
-          draft.revision?.let { Text("Settings revision $it") }
+          draft.revision?.let { rev -> Text(stringResource(R.string.models_settings_revision_format, rev)) }
         }
       },
       confirmButton = {
@@ -543,10 +530,10 @@ private fun ModelProviderEditor(
             confirmOpen = false
             onSave(edited, keyDraft, clearKey)
           },
-        ) { Text("Save") }
+        ) { Text(stringResource(R.string.models_save_btn)) }
       },
       dismissButton = {
-        TextButton(onClick = { confirmOpen = false }) { Text("Cancel") }
+        TextButton(onClick = { confirmOpen = false }) { Text(stringResource(R.string.common_cancel)) }
       },
     )
   }
@@ -567,7 +554,7 @@ private fun ModelCatalogRowEditor(
       OutlinedTextField(
         value = model.id,
         onValueChange = { onModelChange(model.copy(id = it)) },
-        label = { Text("Model id") },
+        label = { Text(stringResource(R.string.models_model_id_label)) },
         singleLine = true,
         enabled = enabled,
         modifier = Modifier.weight(1f),
@@ -575,7 +562,7 @@ private fun ModelCatalogRowEditor(
       OutlinedTextField(
         value = model.name.orEmpty(),
         onValueChange = { onModelChange(model.copy(name = it)) },
-        label = { Text("Name") },
+        label = { Text(stringResource(R.string.models_name_label)) },
         singleLine = true,
         enabled = enabled,
         modifier = Modifier.weight(1f),
@@ -586,7 +573,7 @@ private fun ModelCatalogRowEditor(
     // Reasoning efforts for this model.
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        text = "Reasoning",
+        text = stringResource(R.string.models_reasoning_label),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.weight(1f),
@@ -596,12 +583,12 @@ private fun ModelCatalogRowEditor(
           onModelChange(model.copy(reasoningEfforts = model.reasoningEfforts + ReasoningEffortEdit(id = "")))
         },
         enabled = enabled && model.reasoningEfforts.size < 12,
-      ) { Text("+ Effort") }
+      ) { Text(stringResource(R.string.models_add_effort)) }
       if (model.reasoningEfforts.isNotEmpty()) {
         TextButton(
           onClick = { onModelChange(model.copy(reasoningEfforts = emptyList(), reasoningDefault = null)) },
           enabled = enabled,
-        ) { Text("Clear") }
+        ) { Text(stringResource(R.string.models_clear_btn)) }
       }
     }
     model.reasoningEfforts.forEachIndexed { effortIndex, effort ->
@@ -621,7 +608,7 @@ private fun ModelCatalogRowEditor(
                 ),
               )
             },
-            label = { Text("Effort id") },
+            label = { Text(stringResource(R.string.models_effort_id_label)) },
             singleLine = true,
             enabled = enabled,
             modifier = Modifier.weight(1f),
@@ -637,7 +624,7 @@ private fun ModelCatalogRowEditor(
                 ),
               )
             },
-            label = { Text("Name") },
+            label = { Text(stringResource(R.string.models_name_label)) },
             singleLine = true,
             enabled = enabled,
             modifier = Modifier.weight(1f),
@@ -665,7 +652,7 @@ private fun ModelCatalogRowEditor(
               ),
             )
           },
-          label = { Text("Description") },
+          label = { Text(stringResource(R.string.models_description_label)) },
           singleLine = true,
           enabled = enabled,
           modifier = Modifier.fillMaxWidth(),
@@ -678,7 +665,7 @@ private fun ModelCatalogRowEditor(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
-          text = "Default:",
+          text = stringResource(R.string.models_default_label),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -687,7 +674,7 @@ private fun ModelCatalogRowEditor(
           enabled = enabled,
         ) {
           Text(
-            if (model.reasoningDefault.isNullOrBlank()) "● none" else "none",
+            if (model.reasoningDefault.isNullOrBlank()) "● " + stringResource(R.string.models_reasoning_none_short) else stringResource(R.string.models_reasoning_none_short),
             style = MaterialTheme.typography.bodySmall,
           )
         }

@@ -374,7 +374,7 @@ interface GatewayApi {
   /**
    * #17: GET /remote/api/plugins/market with the web client's params
    * (q, offset, index, sort, category?, fetchedAt?, refresh?). [sort] is
-   * passed verbatim ("index" | "relevance" | "published" expected).
+   * the wire string (see [MarketSort.wire]); passed verbatim.
    */
   suspend fun pluginMarket(
     indexUrl: String,
@@ -442,8 +442,10 @@ interface GatewayApi {
 
   /**
    * Host file-reference index for composer `@` (RPC `fileReferences.list`
-   * {sessionId, query}). Throws [GatewayException] on host failure; callers
-   * fall back to the /fs/list listing for this source only.
+   * {sessionId, query}). Throws [GatewayException] on host failure, including
+   * an RPC success whose body shape is unusable (not a JSON array); a genuine
+   * empty JSON array returns an empty list. Callers fall back to the /fs/list
+   * listing for this source only on failure.
    */
   suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference>
 
@@ -482,19 +484,18 @@ interface GatewayApi {
   suspend fun credentialsUnset(ref: String)
 
   /**
-   * llm.discoverModels {settingsNs, provider?, baseURL?, api?, apiKey?}
-   * (ticket #16): candidate models offered by the provider endpoint.
-   * [apiKey] is an optional not-yet-saved key draft, sent once so the host
-   * can discover with it; never logged/persisted app-side. Blank
-   * [settingsNs] throws [IllegalArgumentException] before any RPC; host
-   * failures (e.g. no discovery registered) throw [GatewayException].
+   * llm.discoverModels {settingsNs, provider?, baseURL?, api?}
+   * (ticket #16): candidate models offered by the provider endpoint. The
+   * unsaved key draft is deliberately never forwarded — discovery runs with
+   * the host's stored credentials. Blank [settingsNs] throws
+   * [IllegalArgumentException] before any RPC; host failures (e.g. no
+   * discovery registered) throw [GatewayException] and surface as-is.
    */
   suspend fun discoverModels(
     settingsNs: String,
     provider: String? = null,
     baseURL: String? = null,
     api: String? = null,
-    apiKey: String? = null,
   ): List<DiscoveredModel>
   // -- spec #20 ticket 14: workspace management ---------------------------------
   // Live-verified shapes (gateway 8788, scratch workspaces): rename returns

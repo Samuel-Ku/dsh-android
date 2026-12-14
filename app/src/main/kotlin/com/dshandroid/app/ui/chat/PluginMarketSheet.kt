@@ -35,12 +35,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import com.dshandroid.app.data.MarketCategory
 import com.dshandroid.app.data.MarketIndex
 import com.dshandroid.app.data.MarketIndexes
 import com.dshandroid.app.data.MarketItem
 import com.dshandroid.app.data.PluginDetails
 import com.dshandroid.app.data.PluginReadme
+import com.dshandroid.app.data.MarketSort
 
 /**
  * Read-only plugin market browser (ticket #17): indexes selector, market
@@ -57,38 +60,78 @@ import com.dshandroid.app.data.PluginReadme
  * shows the plugin facts and a "Read README" action calling [onLoadReadme]
  * for the details' package name; [onBack] returns to the list.
  */
+/**
+ * Read-only slice of the ViewModel market state, bundled so the sheet takes
+ * two holders instead of 28 flat parameters. The VM's own flat state fields
+ * and loader signatures stay unchanged (state restructuring is blueprint
+ * S2-S4's job); AppRoot packs them here at the call site.
+ */
+data class PluginMarketUiState(
+  val indexes: MarketIndexes?,
+  val selectedIndexUrl: String?,
+  val indexTitle: String?,
+  val items: List<MarketItem>,
+  val categories: List<MarketCategory>,
+  val selectedCategory: String?,
+  val sort: MarketSort?,
+  val query: String,
+  val offset: Int,
+  val nextOffset: Int?,
+  val loading: Boolean,
+  val error: String?,
+  val details: PluginDetails?,
+  val detailsLoading: Boolean,
+  val detailsError: String?,
+  val readme: PluginReadme?,
+  val readmeLoading: Boolean,
+  val readmeError: String?,
+)
+
+/** Market sheet callbacks, bundled alongside [PluginMarketUiState]. */
+data class PluginMarketActions(
+  val onSearch: (String) -> Unit,
+  val onSelectIndex: (String) -> Unit,
+  val onSelectCategory: (String?) -> Unit,
+  val onSelectSort: (MarketSort) -> Unit,
+  val onOpenDetails: (MarketItem) -> Unit,
+  val onLoadReadme: (String) -> Unit,
+  val onPage: (Int) -> Unit,
+  val onBack: () -> Unit,
+  val onRefresh: () -> Unit,
+  val onDismiss: () -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PluginMarketSheet(
-  indexes: MarketIndexes?,
-  selectedIndexUrl: String?,
-  indexTitle: String?,
-  items: List<MarketItem>,
-  categories: List<MarketCategory>,
-  selectedCategory: String?,
-  sort: String,
-  query: String,
-  offset: Int,
-  nextOffset: Int?,
-  loading: Boolean,
-  error: String?,
-  details: PluginDetails?,
-  detailsLoading: Boolean,
-  detailsError: String?,
-  readme: PluginReadme?,
-  readmeLoading: Boolean,
-  readmeError: String?,
-  onSearch: (String) -> Unit,
-  onSelectIndex: (String) -> Unit,
-  onSelectCategory: (String?) -> Unit,
-  onSelectSort: (String) -> Unit,
-  onOpenDetails: (MarketItem) -> Unit,
-  onLoadReadme: (String) -> Unit,
-  onPage: (Int) -> Unit,
-  onBack: () -> Unit,
-  onRefresh: () -> Unit,
-  onDismiss: () -> Unit,
-) {
+fun PluginMarketSheet(state: PluginMarketUiState, actions: PluginMarketActions) {
+  val indexes = state.indexes
+  val selectedIndexUrl = state.selectedIndexUrl
+  val indexTitle = state.indexTitle
+  val items = state.items
+  val categories = state.categories
+  val selectedCategory = state.selectedCategory
+  val sort = state.sort
+  val query = state.query
+  val offset = state.offset
+  val nextOffset = state.nextOffset
+  val loading = state.loading
+  val error = state.error
+  val details = state.details
+  val detailsLoading = state.detailsLoading
+  val detailsError = state.detailsError
+  val readme = state.readme
+  val readmeLoading = state.readmeLoading
+  val readmeError = state.readmeError
+  val onSearch = actions.onSearch
+  val onSelectIndex = actions.onSelectIndex
+  val onSelectCategory = actions.onSelectCategory
+  val onSelectSort = actions.onSelectSort
+  val onOpenDetails = actions.onOpenDetails
+  val onLoadReadme = actions.onLoadReadme
+  val onPage = actions.onPage
+  val onBack = actions.onBack
+  val onRefresh = actions.onRefresh
+  val onDismiss = actions.onDismiss
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val inDetail = details != null || detailsLoading || !detailsError.isNullOrBlank()
   var searchText by remember { mutableStateOf(query) }
@@ -104,26 +147,26 @@ fun PluginMarketSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         if (inDetail) {
-          TextButton(onClick = onBack) { Text("‹ Back") }
+          TextButton(onClick = onBack) { Text(stringResource(R.string.market_back)) }
         }
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Plugin market",
+            text = stringResource(R.string.sheet_plugin_market),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
           )
           if (!inDetail) {
             Text(
-              text = "Read-only catalog · installs stay on the desktop",
+              text = stringResource(R.string.market_read_only_subtitle),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
         if (!inDetail) {
-          TextButton(onClick = onRefresh, enabled = !loading) { Text("↻ Refresh") }
+          TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
         }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       if (inDetail) {
@@ -138,25 +181,18 @@ fun PluginMarketSheet(
           onRetry = onBack,
         )
       } else {
-        error?.takeIf { it.isNotBlank() }?.let { errorText ->
-          Text(
-            text = errorText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp),
-          )
-        }
+        SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp))
 
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
           OutlinedTextField(
             value = searchText,
             onValueChange = { searchText = it },
-            label = { Text("Search or full package name") },
+            label = { Text(stringResource(R.string.market_search_label)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
           TextButton(onClick = { onSearch(searchText.trim()) }, enabled = !loading) {
-            Text("Search")
+            Text(stringResource(R.string.market_search_btn))
           }
         }
 
@@ -168,14 +204,13 @@ fun PluginMarketSheet(
             ) {
               CircularProgressIndicator(Modifier.size(18.dp))
               Spacer(Modifier.width(12.dp))
-              Text("Loading market…", style = MaterialTheme.typography.bodyMedium)
+              Text(stringResource(R.string.market_loading), style = MaterialTheme.typography.bodyMedium)
             }
           }
 
           indexes != null && !indexes.available -> {
             Text(
-              text = "This host has not enabled official plugin discovery. " +
-                "You can still look up a full package name on the desktop host.",
+              text = stringResource(R.string.market_discovery_unavailable),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -184,8 +219,7 @@ fun PluginMarketSheet(
 
           indexes != null && indexes.indexes.isEmpty() -> {
             Text(
-              text = "No index sources are configured on this host yet. " +
-                "Add one on the desktop (host → plugins → discovery → index sources), then search here.",
+              text = stringResource(R.string.market_no_indexes),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -196,7 +230,7 @@ fun PluginMarketSheet(
             indexes?.let { state ->
               if (state.indexes.isNotEmpty()) {
                 Text(
-                  text = "Index source",
+                  text = stringResource(R.string.market_index_source),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.padding(horizontal = 16.dp),
@@ -212,7 +246,7 @@ fun PluginMarketSheet(
             }
             indexTitle?.takeIf { it.isNotBlank() }?.let { title ->
               Text(
-                text = "Source: $title. Indexes are third-party claims, not a safety review.",
+                text = stringResource(R.string.market_source_note, title),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -225,7 +259,7 @@ fun PluginMarketSheet(
                   .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                MarketChip("All categories", selectedCategory == null) { onSelectCategory(null) }
+                MarketChip(stringResource(R.string.market_all_categories), selectedCategory == null) { onSelectCategory(null) }
                 categories.forEach { category ->
                   MarketChip(
                     label = category.title ?: category.id,
@@ -240,9 +274,9 @@ fun PluginMarketSheet(
                 .padding(horizontal = 16.dp),
               horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              MarketChip("Index order", sort == "index" || sort.isBlank() && query.isBlank()) { onSelectSort("index") }
-              MarketChip("Relevance", sort == "relevance" || sort.isBlank() && query.isNotBlank()) { onSelectSort("relevance") }
-              MarketChip("Latest published", sort == "published") { onSelectSort("published") }
+              MarketChip(stringResource(R.string.market_sort_index), sort == MarketSort.INDEX || sort == null && query.isBlank()) { onSelectSort(MarketSort.INDEX) }
+              MarketChip(stringResource(R.string.market_sort_relevance), sort == MarketSort.RELEVANCE || sort == null && query.isNotBlank()) { onSelectSort(MarketSort.RELEVANCE) }
+              MarketChip(stringResource(R.string.market_sort_published), sort == MarketSort.PUBLISHED) { onSelectSort(MarketSort.PUBLISHED) }
             }
 
             if (loading) {
@@ -252,13 +286,13 @@ fun PluginMarketSheet(
               ) {
                 CircularProgressIndicator(Modifier.size(16.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("Updating…", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.market_updating), style = MaterialTheme.typography.bodySmall)
               }
             }
 
             if (items.isEmpty() && !loading) {
               Text(
-                text = "No plugins found. Try a different search, or a full package name.",
+                text = stringResource(R.string.market_no_results),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -274,11 +308,11 @@ fun PluginMarketSheet(
                 TextButton(
                   onClick = { onPage(maxOf(0, offset - 20)) },
                   enabled = !loading && offset > 0,
-                ) { Text("‹ Prev") }
+                ) { Text(stringResource(R.string.market_prev)) }
                 TextButton(
                   onClick = { nextOffset?.let(onPage) },
                   enabled = !loading && nextOffset != null,
-                ) { Text("Next ›") }
+                ) { Text(stringResource(R.string.market_next)) }
               }
             }
           }
@@ -336,21 +370,21 @@ private fun MarketItemRow(item: MarketItem, onOpenDetails: (MarketItem) -> Unit)
       )
     }
     val compat = when (item.compatible) {
-      true -> "compatible with this host"
-      false -> "incompatible with this host"
-      null -> "compatibility unknown"
+      true -> stringResource(R.string.market_compatible)
+      false -> stringResource(R.string.market_incompatible)
+      null -> stringResource(R.string.market_compat_unknown)
     }
     val status = item.installationStatus?.let { raw ->
       when (raw) {
-        "not-installed" -> "not installed"
-        "installed" -> "installed"
-        "update-available" -> "update available"
-        "different-version" -> "different version installed"
-        "provided" -> "provided by host"
+        "not-installed" -> stringResource(R.string.market_status_not_installed)
+        "installed" -> stringResource(R.string.market_status_installed)
+        "update-available" -> stringResource(R.string.market_status_update_available)
+        "different-version" -> stringResource(R.string.market_status_different_version)
+        "provided" -> stringResource(R.string.market_status_provided)
         else -> raw
       }
-    } ?: "install state unknown"
-    val sourceNote = if (item.installSupported == false) " · non-npm source (desktop only)" else ""
+    } ?: stringResource(R.string.market_install_unknown)
+    val sourceNote = if (item.installSupported == false) stringResource(R.string.market_non_npm_source) else ""
     Text(
       text = "${item.name} · ${item.version ?: "?"} · $status · $compat$sourceNote",
       style = MaterialTheme.typography.bodySmall,
@@ -380,18 +414,17 @@ private fun PluginDetailContent(
         ) {
           CircularProgressIndicator(Modifier.size(18.dp))
           Spacer(Modifier.width(12.dp))
-          Text("Loading details…", style = MaterialTheme.typography.bodyMedium)
+          Text(stringResource(R.string.market_details_loading), style = MaterialTheme.typography.bodyMedium)
         }
       }
 
       !detailsError.isNullOrBlank() && details == null -> {
-        Text(
-          text = detailsError,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.error,
+        SheetErrorText(
+          detailsError,
           modifier = Modifier.padding(vertical = 8.dp),
+          style = MaterialTheme.typography.bodyMedium,
         )
-        TextButton(onClick = onRetry) { Text("Back to list") }
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.market_back_to_list)) }
       }
 
       details != null -> {
@@ -406,21 +439,21 @@ private fun PluginDetailContent(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-          text = "License: ${details.license ?: "not declared"} · " +
-            if (details.bundle == true) "DSH bundle" else "no DSH bundle declared",
+          text = stringResource(R.string.market_license_format, details.license ?: stringResource(R.string.market_not_declared)) + " · " +
+            stringResource(if (details.bundle == true) R.string.market_dsh_bundle else R.string.market_no_bundle),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (details.engines.isNotEmpty()) {
           Text(
-            text = "Requires: ${details.engines.entries.joinToString(", ") { "${it.key} ${it.value}" }}",
+            text = stringResource(R.string.market_requires_format, details.engines.entries.joinToString(", ") { "${it.key} ${it.value}" }),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         if (details.peers.isNotEmpty()) {
           Text(
-            text = "Peers: ${details.peers.entries.joinToString(", ") { "${it.key} ${it.value}" }}",
+            text = stringResource(R.string.market_peers_format, details.peers.entries.joinToString(", ") { "${it.key} ${it.value}" }),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -435,9 +468,7 @@ private fun PluginDetailContent(
           )
         }
         Text(
-          text = "Plugin code runs on the DSH host. Install scripts are disabled by default; " +
-            "plugins needing extra configuration must be set up on the host. " +
-            "Browsing only — installs stay on the desktop.",
+          text = stringResource(R.string.market_plugin_code_note),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(top = 6.dp),
@@ -449,7 +480,7 @@ private fun PluginDetailContent(
 
         if (readme == null && !readmeLoading && readmeError.isNullOrBlank()) {
           Button(onClick = { onLoadReadme(details.name) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Read README")
+            Text(stringResource(R.string.market_read_readme))
           }
         }
         when {
@@ -460,22 +491,18 @@ private fun PluginDetailContent(
             ) {
               CircularProgressIndicator(Modifier.size(18.dp))
               Spacer(Modifier.width(12.dp))
-              Text("Loading README…", style = MaterialTheme.typography.bodyMedium)
+              Text(stringResource(R.string.market_readme_loading), style = MaterialTheme.typography.bodyMedium)
             }
           }
 
           !readmeError.isNullOrBlank() -> {
-            Text(
-              text = readmeError,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-            TextButton(onClick = { onLoadReadme(details.name) }) { Text("Retry README") }
+            SheetErrorText(readmeError)
+            TextButton(onClick = { onLoadReadme(details.name) }) { Text(stringResource(R.string.market_retry_readme)) }
           }
 
           readme != null && !readme.available -> {
             Text(
-              text = "This plugin does not provide a README.",
+              text = stringResource(R.string.market_no_readme),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -484,7 +511,8 @@ private fun PluginDetailContent(
           readme != null -> {
             readme.version?.takeIf { it.isNotBlank() }?.let { version ->
               Text(
-                text = "npm package README (latest tag: $version)${if (readme.truncated) " · truncated" else ""}",
+                text = stringResource(R.string.market_readme_header, version) +
+                if (readme.truncated) stringResource(R.string.market_readme_truncated_suffix) else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

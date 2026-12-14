@@ -212,6 +212,31 @@ class WorkspaceMgmtTest {
 
   // -- move-to-top anchors ------------------------------------------------------
 
+  // -- one-step reorder anchors ----------------------------------------------------
+
+  @Test fun moveUpAnchorIsImmediatePredecessor() {
+    val ids = listOf("w1", "w2", "w3")
+    assertEquals(ReorderAnchor("w1"), reorderAnchor(ids, "w2", moveUp = true))
+    assertEquals(ReorderAnchor("w2"), reorderAnchor(ids, "w3", moveUp = true))
+    // Already first: no-op.
+    assertNull(reorderAnchor(ids, "w1", moveUp = true))
+  }
+
+  @Test fun moveDownAnchorIsEntryAfterSuccessorOrAppend() {
+    val ids = listOf("w1", "w2", "w3", "w4")
+    // Down by one: insert before the entry after the successor.
+    assertEquals(ReorderAnchor("w3"), reorderAnchor(ids, "w1", moveUp = false))
+    assertEquals(ReorderAnchor("w4"), reorderAnchor(ids, "w2", moveUp = false))
+    // Second-to-last down: append (null anchor), distinct from no-op.
+    assertEquals(ReorderAnchor(null), reorderAnchor(ids, "w3", moveUp = false))
+    // Already last: no-op.
+    assertNull(reorderAnchor(ids, "w4", moveUp = false))
+    // Unknown id: no-op both ways.
+    assertNull(reorderAnchor(ids, "ghost", moveUp = true))
+    assertNull(reorderAnchor(ids, "ghost", moveUp = false))
+    assertNull(reorderAnchor(emptyList(), "w1", moveUp = false))
+  }
+
   @Test fun moveToTopAnchorIsFirstOtherId() {
     assertEquals("s1", firstOtherId(listOf("s2", "s1", "s3"), "s2"))
     assertEquals("s2", firstOtherId(listOf("s2", "s1"), "s1"))

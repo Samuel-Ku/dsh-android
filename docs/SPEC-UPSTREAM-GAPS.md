@@ -76,6 +76,9 @@ alone, all behind the existing gateway seam:
 24. As a phone user, I want read-aloud of a very long reply to be chunked and resumable in order, so that playback does not stall on paragraph boundaries.
 25. As a phone user on a relay/E2EE profile, I want all of the above to work unchanged through the pinned transport, so that behaviour does not fork per profile.
 26. As a maintainer, I want every new surface to degrade to its current behaviour when the host lacks the capability, so that older hosts keep working.
+27. As a phone user, I want to move a conversation to the top of its workspace's order from the phone, so that the order I work in most is the order both devices show (shipped: `workspace.insertSessionBefore` anchored at the current head, web parity).
+28. As a phone user, I want a provider-save to also carry the settings `displayName` and the `apiKeyEnv` pin (for llm-pi-ai, set from the provider's key ref when a key is pending and the user layer has none), so that the mutate diff matches the web editor's field set exactly (web parity).
+29. As a phone user, I want to nudge a workspace or conversation one position up or down, so that fine ordering does not require repeated move-to-top.
 
 ## Implementation Decisions
 
@@ -89,7 +92,10 @@ alone, all behind the existing gateway seam:
   host's path form (directories with a trailing separator); session
   references insert the host-provided mention string verbatim — the client
   never constructs session mentions itself. Either host source failing
-  independently falls back to today's directory listing for that source only.
+  independently falls back to today's directory listing for that source only
+  — including an RPC success whose body shape is unusable (not a JSON
+  array); a genuine empty JSON array is a successful "nothing here" answer
+  and does not fall back (web parity).
 - **Workspace management.** Rename validates the title locally (trimmed,
   non-blank, no clash with another workspace's title) before any RPC.
   Removal is registration-only and requires an impact confirmation
@@ -97,7 +103,11 @@ alone, all behind the existing gateway seam:
   confirm-then-refresh with read-back verification on refresh; failures
   surface and are never blindly retried. Reorder writes go through the
   host's insert-before operations and then re-sync the client-local order
-  from the host list (host order is canonical).
+  from the host list (host order is canonical). Shipped scope covers
+  workspace move-to-top, conversation move-to-top within its workspace
+  (`insertSessionBefore` anchored at the current head), and one-step
+  up/down nudges whose anchors are computed from the current host order
+  (append = omitted anchor for the second-to-last entry moving down).
 - **Model settings — read slice.** Three reads are joined client-side:
   providers, settings namespaces, and credential presence for the referenced
   keys only. Credential values are never requested, displayed, or logged;
@@ -108,22 +118,38 @@ alone, all behind the existing gateway seam:
   boundary decision is recorded in its ticket. If approved: mutations are
   diffs of changed fields only, sent with the namespace revision from the
   read slice; a revision conflict is a hard error shown to the user, never
-  an overwrite. Key entry is masked, sent once, and never persisted by the
-  app. Model discovery feeds an add-models picker; nothing is added without
-  an explicit selection.
+  an overwrite. The diff covers the web editor's field set in order —
+  `baseURL`, `api`, `apiKeyEnv`, `displayName`, `models` (web parity;
+  story 28) — including the llm-pi-ai rule that a pending key pins
+  `apiKeyEnv` to the provider's key ref when the user layer has none.
+  Saves run in phases: `settings.mutate` first, then the credential
+  set/unset; if the mutate committed but the credential write fails, the
+  snapshot reloads and a partial success is reported distinctly
+  ("Settings saved; key could not be saved: …") instead of a total failure.
+  Key entry is masked, sent once, and never persisted by the app. Model
+  discovery feeds an add-models picker; nothing is added without an
+  explicit selection, and discovery never forwards the unsaved key draft
+  (it runs with the host's stored credentials; host errors surface as-is).
 - **Read-only catalogs.** Plugin market/details/README are GET-only through
   the existing remote-call plumbing; README renders as plain text exactly
   like the skills center (no markup execution). Host/gateway diagnostics
   rows are appended to the existing Diagnostics sheet — no new screen.
 - **Handoff.** The pointer is written when *leaving* a session (matching the
   reference semantics: last-viewed session, device label, no content), and
-  read when entering the sessions home. The continue card shows only for
-  pointers from other devices; tapping it opens that session. All failures
-  are silent — the pointer is best-effort by design.
+  read when entering the sessions home. Leaving includes switching directly
+  from one open session to another, not only closing back to the list.
+  Identity prefers the stable per-install clientId when present on both
+  sides (two same-model devices must not suppress each other's card) and
+  falls back to the device label only when a clientId is absent on either
+  side. The continue card shows only for pointers from other installs;
+  tapping it opens that session. All failures are silent — the pointer is
+  best-effort by design.
 - **Context detail.** The sheet checks revision compatibility between the
   fetched detail and the session projection head: mismatch triggers exactly
   one refetch; a still-mismatched detail is shown with a stale warning
-  rather than silently trusted.
+  rather than silently trusted. An unknown projection revision cannot
+  verify the detail, so it is likewise shown with the stale warning
+  (no refetch — a refetch cannot manufacture a missing revision).
 - **Read-aloud.** Fully client-side (no host call): explicit tap on a
   finalized assistant reply, paragraph chunking in a pure function, system
   TTS voices/locale, stop conditions on session switch and backgrounding.

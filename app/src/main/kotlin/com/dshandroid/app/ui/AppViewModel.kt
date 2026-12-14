@@ -222,7 +222,7 @@ data class AppUiState(
     val marketItems: List<com.dshandroid.app.data.MarketItem> = emptyList(),
     val marketCategories: List<com.dshandroid.app.data.MarketCategory> = emptyList(),
     val marketCategory: String? = null,
-    val marketSort: String = "",
+    val marketSort: com.dshandroid.app.data.MarketSort? = null,
     val marketQuery: String = "",
     val marketOffset: Int = 0,
     val marketNextOffset: Int? = null,
@@ -259,8 +259,8 @@ data class AppUiState(
     val modelSettingsEditNotice: String? = null,
     val discoveredModels: List<com.dshandroid.app.data.DiscoveredModel> = emptyList(),
     val discoveredModelsFor: String? = null,
-    val discoverModelsBusy: Boolean = false,
-    val discoverModelsError: String? = null,
+    val modelSettingsDiscovering: Boolean = false,
+    val modelSettingsDiscoverError: String? = null,
     // spec #20 ticket 14: workspace management (host rows incl. titles/order)
     val workspaceMgmt: List<com.dshandroid.app.data.WorkspaceMgmtInfo> = emptyList(),
     val workspaceMgmtLoading: Boolean = false,
@@ -612,6 +612,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSession(sessionId: String) {
         val c = client ?: return
+        // Leaving the previous session by switching writes its handoff
+        // pointer too (same leave-semantics as closeSession); re-opening the
+        // already-current session writes nothing.
+        val previousId = _state.value.currentSessionId
+        if (!previousId.isNullOrBlank() && previousId != sessionId) {
+            val previousTitle = _state.value.currentTitle.ifBlank {
+                _state.value.sessions.firstOrNull { it.sessionId == previousId }?.title.orEmpty()
+            }
+            putHandoffOnLeave(previousId, previousTitle)
+        }
         commandPollJob?.cancel()
         legacyReasoning.clear()
         _state.update {
@@ -2499,8 +2509,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * #17: loads the read-only plugin market, mirroring the web client's
      * search flow: fetch indexes, pick the requested/current/first usable
-     * one, then fetch one page. [sort] "" means auto (relevance with a
-     * query, index order otherwise, as on the web). A page fetched while
+     * one, then fetch one page. [sort] null means auto (relevance with a
+     * query, index order otherwise, as on the web); the wire stays a plain
+     * string via [com.dshandroid.app.data.MarketSort.wire]. A page fetched while
      * browsing keeps the previous `fetchedAt` cursor unless the search,
      * index, category, or sort changed (callers pass offset 0 then).
      * Failures land in marketError and keep the previous list visible.
@@ -2509,7 +2520,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         query: String = _state.value.marketQuery,
         indexUrl: String? = _state.value.marketIndexUrl,
         category: String? = _state.value.marketCategory,
-        sort: String = _state.value.marketSort,
+        sort: com.dshandroid.app.data.MarketSort? = _state.value.marketSort,
         offset: Int = 0,
         forceRefresh: Boolean = false,
     ) {
@@ -2555,8 +2566,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@launch
                 }
-                val effectiveSort = sort.takeIf { it.isNotBlank() }
-                    ?: if (query.isNotBlank()) "relevance" else "index"
+                val effectiveSort = (sort
+                    ?: if (query.isNotBlank()) com.dshandroid.app.data.MarketSort.RELEVANCE else com.dshandroid.app.data.MarketSort.INDEX).wire
                 val page = withContext(Dispatchers.IO) {
                     c.pluginMarket(
                         indexUrl = chosen.url,
@@ -2666,13 +2677,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handoffDevice(): String = handoffDeviceLabel(android.os.Build.MODEL)
 
-    /** GET /handoff on sessions home; the pointer is shown only when fresh and from another device. Silent everywhere. */
+    /** Own stable per-install clientId (VM config, else the persisted store id). */
+    private fun handoffClientId(): String =
+        _state.value.config?.clientId?.trim().orEmpty().ifBlank { store.clientId() }
+
+    /** GET /handoff on sessions home; the pointer is shown only when fresh and from another install. Silent everywhere. */
     fun loadHandoffContinue() {
         val c = client ?: return
         viewModelScope.launch {
             try {
                 val pointer = withContext(Dispatchers.IO) { c.handoff() }
-                val show = shouldShowHandoffContinue(pointer, handoffDevice(), System.currentTimeMillis())
+                val show = shouldShowHandoffContinue(
+                    pointer, handoffDevice(), handoffClientId(), System.currentTimeMillis(),
+                )
                 _state.update { it.copy(handoffContinue = if (show) pointer else null) }
             } catch (e: CancellationException) {
                 throw e
@@ -2686,7 +2703,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun putHandoffOnLeave(sessionId: String, title: String) {
         val c = client ?: return
         val device = handoffDevice()
-        val clientId = _state.value.config?.clientId.orEmpty()
+        val clientId = handoffClientId()
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { c.putHandoff(sessionId, title, device, clientId) }
@@ -2724,10 +2741,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 var detail = first
-                var stale = false
                 val firstAction = contextDetailAction(
                     _state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
                 )
+                // Unknown projection revision cannot verify the detail: it is
+                // shown with the stale warning (ACCEPT_STALE), never silently
+                // trusted. The mismatch -> refetch path below is unchanged.
+                var stale = firstAction == ContextDetailAction.ACCEPT_STALE
                 if (firstAction == ContextDetailAction.REFETCH_ONCE) {
                     val second = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
                     if (second == null) {
@@ -2762,7 +2782,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var atMentionJob: Job? = null
 
     /** Host-failure-is-null wrapper: cancellation always propagates. */
-    private suspend fun <T> settledAtMention(block: suspend () -> T): T? = try {
+    private suspend fun <T> swallowToNullOnFailure(block: suspend () -> T): T? = try {
         block()
     } catch (e: CancellationException) {
         throw e
@@ -2789,14 +2809,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 kotlinx.coroutines.delay(250)
                 val (hostFiles, hostSessions) = coroutineScope {
-                    val f = async { settledAtMention { c.fileReferences(sessionId, query) } }
-                    val s = async { settledAtMention { c.sessionCandidates(sessionId, query) } }
+                    val f = async { swallowToNullOnFailure { c.fileReferences(sessionId, query) } }
+                    val s = async { swallowToNullOnFailure { c.sessionCandidates(sessionId, query) } }
                     f.await() to s.await()
                 }
                 var fsEntries = _state.value.atRefEntries
                 if (hostFiles == null && _state.value.atRefsSessionId != sessionId) {
                     val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
-                    val fetched = settledAtMention { c.fsList(cwd) }
+                    val fetched = swallowToNullOnFailure { c.fsList(cwd) }
                     if (fetched != null) {
                         fsEntries = fetched.entries.filter { e -> !e.isDir }.take(60)
                         _state.update { s ->
@@ -2904,24 +2924,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Discovers models for [draft] via llm.discoverModels (ticket #16).
-     * [baseURL]/[api] are the editor's current field values; [apiKeyDraft]
-     * is an optional not-yet-saved key typed in the masked editor field,
-     * forwarded once to the host and never stored in UI state, logged, or
-     * persisted. Results land in [AppUiState.discoveredModels] for explicit
-     * user selection in the sheet — nothing is added automatically.
+     * [baseURL]/[api] are the editor's current field values. The unsaved
+     * key draft is deliberately never forwarded: discovery runs with the
+     * host's stored credentials and host errors surface as-is. Results land
+     * in [AppUiState.discoveredModels] for explicit user selection in the
+     * sheet — nothing is added automatically.
      */
     fun discoverProviderModels(
         draft: com.dshandroid.app.data.ProviderEditDraft,
         baseURL: String,
         api: String,
-        apiKeyDraft: String?,
     ) {
         val c = client ?: return
-        if (_state.value.discoverModelsBusy) return
+        if (_state.value.modelSettingsDiscovering) return
         _state.update {
             it.copy(
-                discoverModelsBusy = true,
-                discoverModelsError = null,
+                modelSettingsDiscovering = true,
+                modelSettingsDiscoverError = null,
                 discoveredModelsFor = draft.provider,
                 discoveredModels = emptyList(),
             )
@@ -2934,28 +2953,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         provider = draft.provider,
                         baseURL = baseURL,
                         api = api,
-                        apiKey = apiKeyDraft?.trim()?.takeIf { it.isNotEmpty() },
                     )
                 }
                 _state.update {
                     if (found.isEmpty()) {
                         it.copy(
-                            discoverModelsBusy = false,
-                            discoverModelsError = "No models were returned by this provider.",
+                            modelSettingsDiscovering = false,
+                            modelSettingsDiscoverError = "No models were returned by this provider.",
                             discoveredModels = emptyList(),
                         )
                     } else {
-                        it.copy(discoverModelsBusy = false, discoveredModels = found)
+                        it.copy(modelSettingsDiscovering = false, discoveredModels = found)
                     }
                 }
             } catch (e: CancellationException) {
-                _state.update { it.copy(discoverModelsBusy = false) }
+                _state.update { it.copy(modelSettingsDiscovering = false) }
                 throw e
             } catch (e: Exception) {
                 _state.update {
                     it.copy(
-                        discoverModelsBusy = false,
-                        discoverModelsError = e.message ?: "Model discovery failed",
+                        modelSettingsDiscovering = false,
+                        modelSettingsDiscoverError = e.message ?: "Model discovery failed",
                     )
                 }
             }
@@ -2968,7 +2986,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 discoveredModels = emptyList(),
                 discoveredModelsFor = null,
-                discoverModelsError = null,
+                modelSettingsDiscoverError = null,
             )
         }
     }
@@ -3028,42 +3046,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(modelSettingsSaving = true, modelSettingsEditError = null, modelSettingsEditNotice = null)
         }
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    if (ops.isNotEmpty()) {
-                        c.settingsMutate(draft.settingsNs, ops, draft.revision)
-                    }
-                    if (doSetKey) {
-                        c.credentialsSet(draft.keyRef.orEmpty(), pendingKey)
-                    } else if (doUnsetKey) {
-                        c.credentialsUnset(draft.keyRef.orEmpty())
-                    }
+            // Phased save: settings.mutate commits first; the credential
+            // write runs only after that phase succeeded. A key failure
+            // after a committed mutate is a PARTIAL success (the settings
+            // change is live) and is reported distinctly — never as a total
+            // failure inviting a blind retry.
+            var settingsError: String? = null
+            if (ops.isNotEmpty()) {
+                try {
+                    withContext(Dispatchers.IO) { c.settingsMutate(draft.settingsNs, ops, draft.revision) }
+                } catch (e: CancellationException) {
+                    _state.update { it.copy(modelSettingsSaving = false) }
+                    throw e
+                } catch (e: Exception) {
+                    settingsError = e.message ?: "Save failed"
                 }
-                _state.update {
-                    it.copy(
+            }
+            var keyError: String? = null
+            if (settingsError == null && (doSetKey || doUnsetKey)) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        if (doSetKey) {
+                            c.credentialsSet(draft.keyRef.orEmpty(), pendingKey)
+                        } else {
+                            c.credentialsUnset(draft.keyRef.orEmpty())
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    _state.update { it.copy(modelSettingsSaving = false) }
+                    throw e
+                } catch (e: Exception) {
+                    keyError = e.message ?: "Key could not be saved"
+                }
+            }
+            val outcome = com.dshandroid.app.data.modelSettingsSaveOutcome(
+                hasSettingsOps = ops.isNotEmpty(),
+                settingsError = settingsError,
+                hasKeyAction = doSetKey || doUnsetKey,
+                keyError = keyError,
+            )
+            val message = com.dshandroid.app.data.modelSettingsSaveMessage(outcome, settingsError, keyError)
+            _state.update { state ->
+                when (outcome) {
+                    com.dshandroid.app.data.ModelSettingsSaveOutcome.SUCCESS -> state.copy(
                         modelSettingsSaving = false,
-                        modelSettingsEditNotice = "Provider settings saved.",
+                        modelSettingsEditNotice = message,
                         discoveredModels = emptyList(),
                         discoveredModelsFor = null,
-                        discoverModelsError = null,
+                        modelSettingsDiscoverError = null,
                     )
-                }
-                loadModelSettings()
-            } catch (e: CancellationException) {
-                _state.update { it.copy(modelSettingsSaving = false) }
-                throw e
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
+                    // Partial success stays in the editor as a distinct
+                    // report (settings are live; only the key failed), and
+                    // total failures keep the host error as-is. Either way
+                    // the snapshot reloads below so revision/drafts resync
+                    // behind the still-open editor; a retry with the stale
+                    // revision fails as a hard error, never an overwrite.
+                    else -> state.copy(
                         modelSettingsSaving = false,
-                        modelSettingsEditError = e.message ?: "Save failed",
+                        modelSettingsEditError = message,
                     )
                 }
-                // Resync revision/drafts behind the still-open editor; the
-                // sheet keeps its local edits until dismissed, and any
-                // retry with the stale revision fails as a hard error.
-                loadModelSettings()
             }
+            loadModelSettings()
         }
     }
 
@@ -3266,6 +3310,109 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         workspaceMgmtBusyId = null,
                         workspaceMgmtFeedback = if (atTop) "Conversation moved to the top on the Host." else null,
                         workspaceMgmtError = if (atTop) null
+                        else "Host order did not confirm the conversation move on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a workspace one position up/down in host order via insertBefore anchors. */
+    fun moveWorkspaceStep(workspaceId: String, moveUp: Boolean) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val order = _state.value.workspaceMgmt.map { it.workspaceId }
+            .ifEmpty { _state.value.workspaces.map { it.workspaceId } }
+        val anchor = com.dshandroid.app.data.reorderAnchor(order, workspaceId, moveUp)
+        if (anchor == null) {
+            _state.update {
+                it.copy(
+                    workspaceMgmtFeedback = if (moveUp) "Already at the top." else "Already at the bottom.",
+                    workspaceMgmtError = null,
+                )
+            }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val hostOrder = withContext(Dispatchers.IO) { c.workspaceInsertBefore(workspaceId, anchor.beforeId) }
+                if (hostOrder.isNotEmpty()) {
+                    setWorkbenchOrder(_state.value.workbenchOrder.copy(workspaceIds = hostOrder))
+                }
+                val rows = refreshWorkspaceMgmtNow(c)
+                val newIndex = rows.indexOfFirst { it.workspaceId == workspaceId }
+                val oldIndex = order.indexOf(workspaceId)
+                val moved = newIndex == if (moveUp) oldIndex - 1 else oldIndex + 1
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (moved) "Workspace order updated on the Host." else null,
+                        workspaceMgmtError = if (moved) null
+                        else "Host order did not confirm the workspace move on read-back.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { refreshWorkspaceMgmtNow(c) }
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Moves a session one position up/down within its workspace's host manual order. */
+    fun moveSessionStep(workspaceId: String, sessionId: String, moveUp: Boolean) {
+        val c = client ?: return
+        if (_state.value.workspaceMgmtBusyId != null) return
+        val row = _state.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
+        val order = row?.sessionIds.orEmpty()
+        val anchor = com.dshandroid.app.data.reorderAnchor(order, sessionId, moveUp)
+        if (anchor == null) {
+            _state.update {
+                it.copy(
+                    workspaceMgmtFeedback = if (moveUp) "Already at the top." else "Already at the bottom.",
+                    workspaceMgmtError = null,
+                )
+            }
+            return
+        }
+        _state.update { it.copy(workspaceMgmtBusyId = sessionId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    c.workspaceInsertSessionBefore(workspaceId, sessionId, anchor.beforeId)
+                }
+                setWorkbenchOrder(
+                    _state.value.workbenchOrder.copy(
+                        sessionIds = _state.value.workbenchOrder.sessionIds + (workspaceId to updated.sessionIds),
+                    ),
+                )
+                val rows = refreshWorkspaceMgmtNow(c)
+                val newOrder = rows.firstOrNull { it.workspaceId == workspaceId }?.sessionIds.orEmpty()
+                val newIndex = newOrder.indexOf(sessionId)
+                val oldIndex = order.indexOf(sessionId)
+                val moved = newIndex == if (moveUp) oldIndex - 1 else oldIndex + 1
+                _state.update {
+                    it.copy(
+                        workspaceMgmtBusyId = null,
+                        workspaceMgmtFeedback = if (moved) "Conversation order updated on the Host." else null,
+                        workspaceMgmtError = if (moved) null
                         else "Host order did not confirm the conversation move on read-back.",
                     )
                 }

@@ -63,23 +63,52 @@ fun isHandoffFresh(pointer: HandoffPointer?, nowMs: Long, maxAgeMs: Long = HANDO
   return nowMs - pointer.at <= maxAgeMs
 }
 
-/** True when the pointer was written by a device carrying our own label. */
-fun isHandoffFromThisDevice(pointer: HandoffPointer?, thisDevice: String): Boolean {
+/**
+ * True when the pointer was written by this install. Identity prefers the
+ * stable per-install clientId: when both the pointer and our own clientId
+ * are present, only the clientId decides (two same-model devices must not
+ * suppress each other's card). The device label is compared only when the
+ * clientId is absent on either side.
+ */
+fun isHandoffFromThisDevice(pointer: HandoffPointer?, thisDevice: String, thisClientId: String): Boolean {
+  if (pointer == null) return false
+  val pointerClientId = pointer.clientId.trim()
+  val ownClientId = thisClientId.trim()
+  if (pointerClientId.isNotEmpty() && ownClientId.isNotEmpty()) {
+    return pointerClientId.equals(ownClientId, ignoreCase = true)
+  }
   val device = thisDevice.trim()
-  if (pointer == null || device.isEmpty()) return false
+  if (device.isEmpty()) return false
   return pointer.device.trim().equals(device, ignoreCase = true)
 }
 
-/** Continue card shows only for a fresh pointer proven to come from another device. */
+/** Label-only identity check (no own clientId known); see the clientId overload. */
+fun isHandoffFromThisDevice(pointer: HandoffPointer?, thisDevice: String): Boolean =
+  isHandoffFromThisDevice(pointer, thisDevice, "")
+
+/**
+ * Continue card shows only for a fresh pointer proven to come from another
+ * device/install. With no usable identity on our side (neither clientId nor
+ * device label) the pointer cannot be proven foreign, so it stays hidden.
+ */
+fun shouldShowHandoffContinue(
+  pointer: HandoffPointer?,
+  thisDevice: String,
+  thisClientId: String,
+  nowMs: Long,
+  maxAgeMs: Long = HANDOFF_MAX_AGE_MS,
+): Boolean {
+  if (thisDevice.isBlank() && thisClientId.isBlank()) return false
+  return isHandoffFresh(pointer, nowMs, maxAgeMs) && !isHandoffFromThisDevice(pointer, thisDevice, thisClientId)
+}
+
+/** Label-only variant kept for callers without an own clientId. */
 fun shouldShowHandoffContinue(
   pointer: HandoffPointer?,
   thisDevice: String,
   nowMs: Long,
   maxAgeMs: Long = HANDOFF_MAX_AGE_MS,
-): Boolean {
-  if (thisDevice.isBlank()) return false
-  return isHandoffFresh(pointer, nowMs, maxAgeMs) && !isHandoffFromThisDevice(pointer, thisDevice)
-}
+): Boolean = shouldShowHandoffContinue(pointer, thisDevice, "", nowMs, maxAgeMs)
 
 /** Stable device label for handoff writes (Build.MODEL); never blank. */
 fun handoffDeviceLabel(model: String?): String {
@@ -156,16 +185,19 @@ fun JsonObject?.contextTimelineDetailRev(): Long? = runCatching {
 enum class ContextDetailAction { ACCEPT, REFETCH_ONCE, ACCEPT_STALE }
 
 /**
- * Revision-compatibility decision (web insights.js parity): equal or unknown
- * revisions accept; a proven mismatch refetches exactly once, and a second
- * mismatch accepts as stale (the caller shows the stale warning UI).
+ * Revision-compatibility decision: equal revisions accept; a proven mismatch
+ * refetches exactly once, and a still-mismatched detail accepts as stale (the
+ * caller shows the stale warning UI). An unknown revision on either side
+ * cannot prove the detail is current, so it also accepts as stale — shown
+ * with the warning rather than silently trusted (no refetch: a refetch
+ * cannot manufacture a projection revision the host did not report).
  */
 fun contextDetailAction(
   projectionRev: Long?,
   detailRev: Long?,
   alreadyRefetched: Boolean,
 ): ContextDetailAction = when {
-  projectionRev == null || detailRev == null -> ContextDetailAction.ACCEPT
+  projectionRev == null || detailRev == null -> ContextDetailAction.ACCEPT_STALE
   projectionRev == detailRev -> ContextDetailAction.ACCEPT
   alreadyRefetched -> ContextDetailAction.ACCEPT_STALE
   else -> ContextDetailAction.REFETCH_ONCE

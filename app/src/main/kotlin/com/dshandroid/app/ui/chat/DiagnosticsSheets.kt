@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import com.dshandroid.app.data.CrashLogEntry
 import com.dshandroid.app.data.CrashLogs
 import com.dshandroid.app.data.GatewayDiagnostics
@@ -135,14 +137,7 @@ fun DiagnosticsSheet(
         TextButton(onClick = onDismiss) { Text("✕ Close") }
       }
 
-      error?.takeIf { it.isNotBlank() }?.let { errorText ->
-        Text(
-          text = errorText,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
+      SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
       if (onSendTestNotification != null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -209,7 +204,7 @@ fun DiagnosticsSheet(
             // Ticket #17: host.describe + gateway /diagnostics rows under the local rows.
             item(key = "host-gateway-header", contentType = "host-gateway-header") {
               Text(
-                text = "Host & gateway",
+                text = stringResource(R.string.diag_host_gateway_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -218,7 +213,7 @@ fun DiagnosticsSheet(
             if (hostGatewayLoading) {
               item(key = "host-gateway-loading", contentType = "host-gateway-loading") {
                 Text(
-                  text = "Loading host/gateway info…",
+                  text = stringResource(R.string.diag_host_gateway_loading),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -227,20 +222,16 @@ fun DiagnosticsSheet(
             }
             hostDescribeError?.takeIf { it.isNotBlank() }?.let { hostError ->
               item(key = "host-describe-error", contentType = "host-gateway-error") {
-                Text(
-                  text = "Host info unavailable: $hostError",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.error,
+                SheetErrorText(
+                  stringResource(R.string.diag_host_unavailable, hostError),
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
               }
             }
             gatewayDiagnosticsError?.takeIf { it.isNotBlank() }?.let { gatewayError ->
               item(key = "gateway-diag-error", contentType = "host-gateway-error") {
-                Text(
-                  text = "Gateway diagnostics unavailable: $gatewayError",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.error,
+                SheetErrorText(
+                  stringResource(R.string.diag_gateway_unavailable, gatewayError),
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
               }
@@ -250,7 +241,7 @@ fun DiagnosticsSheet(
             ) {
               item(key = "host-gateway-unavailable", contentType = "host-gateway-unavailable") {
                 Text(
-                  text = "Host/gateway info unavailable — pull refresh.",
+                  text = stringResource(R.string.diag_host_gateway_unavailable),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -259,26 +250,26 @@ fun DiagnosticsSheet(
             }
             hostDescribe?.let { host ->
               item(key = "host-version", contentType = "host-gateway-row") {
-                DiagnosticRowItem(DiagRow("Host version", host.version ?: "—", host.version != null))
+                DiagnosticRowItem(DiagRow(stringResource(R.string.diag_host_version), host.version ?: "—", host.version != null))
               }
               item(key = "host-cwd", contentType = "host-gateway-row") {
-                DiagnosticRowItem(DiagRow("Host cwd", host.cwd ?: "—", null))
+                DiagnosticRowItem(DiagRow(stringResource(R.string.diag_host_cwd), host.cwd ?: "—", null))
               }
               item(key = "host-sessions", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
-                  DiagRow("Attached sessions (host)", host.attachedSessions?.toString() ?: "—", null),
+                  DiagRow(stringResource(R.string.diag_attached_sessions), host.attachedSessions?.toString() ?: "—", null),
                 )
               }
               host.home?.let { home ->
                 item(key = "host-home", contentType = "host-gateway-row") {
-                  DiagnosticRowItem(DiagRow("Host home", home, null))
+                  DiagnosticRowItem(DiagRow(stringResource(R.string.diag_host_home), home, null))
                 }
               }
               if (host.canOpenPath != null || host.metadataOnly != null) {
                 item(key = "host-open-path", contentType = "host-gateway-row") {
                   DiagnosticRowItem(
                     DiagRow(
-                      "Host open-path · metadata-only",
+                      stringResource(R.string.diag_host_open_path),
                       "${host.canOpenPath ?: "—"} · ${host.metadataOnly ?: "—"}",
                       null,
                     ),
@@ -289,23 +280,25 @@ fun DiagnosticsSheet(
             gatewayDiagnostics?.let { diag ->
               item(key = "gateway-version-diag", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
-                  DiagRow("Gateway version (diag)", diag.gatewayVersion ?: "—", diag.gatewayVersion != null),
+                  DiagRow(stringResource(R.string.diag_gateway_version), diag.gatewayVersion ?: "—", diag.gatewayVersion != null),
                 )
               }
-              val runtime = listOfNotNull(
-                diag.gatewayProtocol?.let { "protocol $it" },
-                diag.gatewayPlatform,
-                diag.gatewayNode?.let { "node $it" },
-              ).joinToString(" · ")
-              if (runtime.isNotBlank()) {
-                item(key = "gateway-runtime", contentType = "host-gateway-row") {
-                  DiagnosticRowItem(DiagRow("Gateway runtime", runtime, null))
+              item(key = "gateway-runtime", contentType = "host-gateway-row") {
+                // Computed inside the item content (a @Composable context);
+                // the LazyColumn scope lambda above is not one.
+                val runtime = listOfNotNull(
+                  diag.gatewayProtocol?.let { protocol -> stringResource(R.string.diag_protocol_format, protocol) },
+                  diag.gatewayPlatform,
+                  diag.gatewayNode?.let { node -> stringResource(R.string.diag_node_format, node) },
+                ).joinToString(" · ")
+                if (runtime.isNotBlank()) {
+                  DiagnosticRowItem(DiagRow(stringResource(R.string.diag_gateway_runtime), runtime, null))
                 }
               }
               item(key = "gateway-upstream", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
                   DiagRow(
-                    "Upstream flavor",
+                    stringResource(R.string.diag_upstream_flavor),
                     diag.upstreamFlavor ?: "—",
                     diag.upstreamFlavor != null,
                   ),
@@ -314,10 +307,10 @@ fun DiagnosticsSheet(
               item(key = "gateway-mux", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
                   DiagRow(
-                    "Mux reconnects",
+                    stringResource(R.string.diag_mux_reconnects),
                     buildString {
                       append(diag.muxReconnects?.toString() ?: "—")
-                      diag.muxConnected?.let { append(" · connected=$it") }
+                      diag.muxConnected?.let { connected -> append(stringResource(R.string.diag_connected_format, connected.toString())) }
                       diag.muxLastError?.takeIf { e -> e.isNotBlank() }?.let { append(" · $it") }
                     },
                     diag.muxConnected,
@@ -327,10 +320,10 @@ fun DiagnosticsSheet(
               item(key = "gateway-host-reconnects", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
                   DiagRow(
-                    "Host reconnects",
+                    stringResource(R.string.diag_host_reconnects),
                     buildString {
                       append(diag.hostReconnects?.toString() ?: "—")
-                      diag.hostConnected?.let { append(" · connected=$it") }
+                      diag.hostConnected?.let { connected -> append(stringResource(R.string.diag_connected_format, connected.toString())) }
                       diag.hostLastError?.takeIf { e -> e.isNotBlank() }?.let { append(" · $it") }
                     },
                     diag.hostConnected,
@@ -339,7 +332,7 @@ fun DiagnosticsSheet(
               }
               item(key = "gateway-recent", contentType = "host-gateway-row") {
                 DiagnosticRowItem(
-                  DiagRow("Recent gateway events", diag.recentKindSummary() ?: "—", null),
+                  DiagRow(stringResource(R.string.diag_recent_events), diag.recentKindSummary() ?: "—", null),
                 )
               }
             }
@@ -607,14 +600,7 @@ fun ProfilesSheet(
         TextButton(onClick = onDismiss) { Text("✕ Close") }
       }
 
-      error?.takeIf { it.isNotBlank() }?.let { errorText ->
-        Text(
-          text = errorText,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
+      SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
       if (profiles.isEmpty()) {
         Text(
