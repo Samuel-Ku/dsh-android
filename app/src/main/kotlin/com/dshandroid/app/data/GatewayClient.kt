@@ -818,18 +818,185 @@ class GatewayClient(
     return null
   }
 
+  // -- Backlog B3-B25 slice ----------------------------------------------------
+
+  override suspend fun exportSession(sessionId: String): ByteArray {
+    val url = "$base/api/session.export?sessionId=${enc(sessionId)}&includeDescendants=true"
+    val (status, bytes) = httpGetBytes(url, timeoutMs = 140_000, maxBytes = INBOX_MAX_BYTES)
+    if (status !in 200..299) throw httpError("session export", status, bytes.decodeToString())
+    return bytes
+  }
+
+  override suspend fun permissionPresetsCatalog(): PermissionCatalog =
+    parsePermissionCatalog(rpc("permissionPresets.catalog", JsonObject(emptyMap())))
+
+  override suspend fun queueState(sessionId: String): QueueSnapshot =
+    parseQueueSnapshot(rpc("session.queueState", buildJsonObject { put("sessionId", sessionId) }))
+
+  override suspend fun updateQueue(
+    sessionId: String,
+    itemId: String,
+    action: JsonObject,
+    expectedContent: JsonElement?,
+  ): Boolean {
+    val payload = buildJsonObject {
+      put("sessionId", sessionId)
+      put("itemId", itemId)
+      put("action", action)
+      if (expectedContent != null) put("expectedContent", expectedContent)
+    }
+    return parseQueueUpdateAccepted(rpc("session.updateQueue", payload))
+  }
+
+  override suspend fun submitFeedback(body: JsonObject): Boolean {
+    val (status, respBody) = httpPostJson("$base/feedback", body, timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("feedback", status, respBody)
+    val obj = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
+    if (obj?.bool("ok") != true) {
+      throw GatewayException(code = "feedback-rejected", httpStatus = status, message = "Feedback was not accepted")
+    }
+    return true
+  }
+
+  override suspend fun doctorTarget(): DoctorTarget? =
+    parseDoctorTarget(remoteGet("/remote/api/doctor/target"))
+
+  override suspend fun taskBoard(workspaceId: String): TaskBoard =
+    parseTaskBoard(remoteGet("/remote/api/task-board?workspaceId=${enc(workspaceId)}"))
+
+  override suspend fun teamsBoard(workspaceId: String, archived: Boolean): TeamsBoard =
+    parseTeams(remoteGet("/remote/api/teams?workspaceId=${enc(workspaceId)}&archived=${if (archived) 1 else 0}"))
+
+  override suspend fun approvalSummary(sessionId: String, approvalId: String, callId: String?): String? {
+    val body = buildJsonObject {
+      put("sessionId", sessionId)
+      put("approvalId", approvalId)
+      if (!callId.isNullOrBlank()) put("callId", callId)
+      put("consent", true)
+    }
+    val (status, respBody) = httpPostJson("$base/remote/api/approval-summary", body, timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("approval-summary", status, respBody)
+    val parsed = runCatching { json.parseToJsonElement(respBody) }.getOrNull()
+    return parseApprovalSummary(parsed)
+      ?: throw GatewayException(code = "approval-summary-unavailable", httpStatus = status, message = "Approval summary unavailable")
+  }
+
+  override suspend fun fsMkdir(parentPath: String, name: String): String {
+    val url = "$base/fs/mkdir?path=${enc(parentPath)}&name=${enc(name)}"
+    val request = Request.Builder()
+      .url(url)
+      .headers(authHeaders(token, clientId))
+      .post("".toRequestBody("application/json".toMediaType()))
+      .build()
+    val (status, body) = executeCall(request, timeoutMs = 30_000)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    if (status !in 200..299) {
+      throw GatewayException(
+        code = obj?.str("error"),
+        httpStatus = status,
+        message = obj?.str("error") ?: "mkdir failed: HTTP $status",
+      )
+    }
+    return obj?.str("path") ?: parentPath
+  }
+
+  override suspend fun fsPreview(path: String): FsPreview {
+    val obj = remoteGet("/fs/preview?path=${enc(path)}")
+    return parseFsPreview(obj)
+      ?: throw GatewayException(code = "bad-preview-response", message = "Invalid /fs/preview response")
+  }
+
+  override suspend fun fsFile(path: String): ByteArray {
+    val (status, bytes) = httpGetBytes("$base/fs/file?path=${enc(path)}", timeoutMs = 60_000, maxBytes = INBOX_MAX_BYTES)
+    if (status !in 200..299) throw httpError("fs/file", status, bytes.decodeToString())
+    return bytes
+  }
+
+  override suspend fun workbench(): WorkbenchBinding =
+    parseWorkbench(remoteGet("/workbench"))
+
+  override suspend fun workbenchBind(path: String): WorkbenchBinding {
+    val (status, body) = httpPostJson(
+      "$base/workbench/bind",
+      buildJsonObject { put("path", path) },
+      timeoutMs = 30_000,
+    )
+    if (status !in 200..299) throw httpError("workbench bind", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+      ?: throw GatewayException(code = "bad-workbench-response", httpStatus = status, message = "Invalid workbench response")
+    return parseWorkbench(obj)
+  }
+
+  override suspend fun workbenchUnbind(): WorkbenchBinding {
+    val (status, body) = httpPostJson("$base/workbench/unbind", JsonObject(emptyMap()), timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("workbench unbind", status, body)
+    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+    return parseWorkbench(obj)
+  }
+
+  override suspend fun sessionCostInsights(sessionId: String): SessionCostInsights {
+    val obj = remoteGet("/remote/api/insights/cost?sessionId=${enc(sessionId)}")
+    return parseSessionCost(obj)
+  }
+
+  override suspend fun sessionFile(sessionId: String, attachmentId: String): ByteArray {
+    val cleanId = attachmentId.removePrefix("sha256:")
+    val url = "$base/remote/api/session-file?sessionId=${enc(sessionId)}&attachmentId=${enc(cleanId)}"
+    val (status, bytes) = httpGetBytes(url, timeoutMs = 60_000, maxBytes = INBOX_MAX_BYTES)
+    if (status !in 200..299) throw httpError("session-file", status, bytes.decodeToString())
+    return bytes
+  }
+
+  override suspend fun pluginsPreflight(
+    action: String,
+    name: String,
+    version: String?,
+    revision: String?,
+  ): PluginPreflightPlan? {
+    val body = buildJsonObject {
+      put("id", newUuid())
+      put("action", action)
+      put("name", name)
+      if (!version.isNullOrBlank()) put("version", version)
+      if (!revision.isNullOrBlank()) put("revision", revision)
+    }
+    val (status, respBody) = httpPostJson("$base/remote/api/plugins/preflight", body, timeoutMs = 140_000)
+    if (status !in 200..299) throw httpError("plugins preflight", status, respBody)
+    val parsed = runCatching { json.parseToJsonElement(respBody) }.getOrNull()
+    return parsePluginPreflight(parsed)
+  }
+
+  override suspend fun pluginsRevision(): String? =
+    pluginsRevisionOf(remoteGet("/remote/api/plugins/state"))
+
+  /** GET with auth headers returning raw bytes (export/file downloads). */
+  private suspend fun httpGetBytes(
+    url: String,
+    timeoutMs: Long,
+    maxBytes: Long,
+  ): Pair<Int, ByteArray> {
+    val request = Request.Builder()
+      .url(url)
+      .headers(authHeaders(token, clientId))
+      .get()
+      .build()
+    return executeBytes(request, timeoutMs = timeoutMs, maxBytes = maxBytes)
+  }
+
   // -- responses (approval / question) ---------------------------------------
 
   /**
    * Answers an approval/requested frame. [rpcId] is the FRAME rpcId.
-   * Outcome wire values: "allowed-once" / "rejected". Returns the server's
-   * `accepted` flag; transport/HTTP failures throw [GatewayException].
+   * Outcome wire values: "allowed-once" / "rejected" (see
+   * [approvalOutcomeWire]; B25 "always allow" is not in the host vocabulary
+   * and is refused client-side). Returns the server's `accepted` flag;
+   * transport/HTTP failures throw [GatewayException].
    */
   override suspend fun respondApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean): Boolean =
     respond(rpcId, buildJsonObject {
       put("sessionId", sessionId)
       put("approvalId", approvalId)
-      put("outcome", if (allowed) "allowed-once" else "rejected")
+      put("outcome", approvalOutcomeWire(allowed))
     })
 
   /** Answers a question/requested frame. [rpcId] is the FRAME rpcId. */

@@ -154,6 +154,66 @@ data class AppUiState(
     val plugins: List<com.dshandroid.app.data.PluginInfo> = emptyList(),
     val relayStatusText: String? = null,
     val dshAdminText: String? = null,
+    // Backlog B3-B25 slice state
+    val exportLoading: Boolean = false,
+    val exportReady: Boolean = false,
+    val exportError: String? = null,
+    val permissionCatalog: com.dshandroid.app.data.PermissionCatalog? = null,
+    val permissionLoading: Boolean = false,
+    val permissionError: String? = null,
+    val permissionFeedback: String? = null,
+    val queueSnapshot: com.dshandroid.app.data.QueueSnapshot? = null,
+    val queueLoading: Boolean = false,
+    val queueError: String? = null,
+    val queueFeedback: String? = null,
+    val approvalSummaries: Map<String, String> = emptyMap(),
+    val approvalSummaryLoadingKey: String? = null,
+    val approvalSummaryError: String? = null,
+    val feedbackSending: Boolean = false,
+    val feedbackResult: String? = null,
+    val doctorTarget: com.dshandroid.app.data.DoctorTarget? = null,
+    val doctorLoading: Boolean = false,
+    val doctorError: String? = null,
+    val doctorStarting: Boolean = false,
+    val taskBoard: com.dshandroid.app.data.TaskBoard? = null,
+    val tasksLoading: Boolean = false,
+    val tasksError: String? = null,
+    val teamsBoard: com.dshandroid.app.data.TeamsBoard? = null,
+    val browserPreview: com.dshandroid.app.data.FsPreview? = null,
+    val browserPreviewLoading: Boolean = false,
+    val browserPreviewError: String? = null,
+    val downloadFeedback: String? = null,
+    val workbench: com.dshandroid.app.data.WorkbenchBinding? = null,
+    val workbenchLoading: Boolean = false,
+    val workbenchError: String? = null,
+    val workbenchOrder: com.dshandroid.app.data.cache.WorkbenchOrder = com.dshandroid.app.data.cache.WorkbenchOrder(),
+    val sessionCost: com.dshandroid.app.data.SessionCostInsights? = null,
+    val costLoading: Boolean = false,
+    val costError: String? = null,
+    val hostsOverview: List<HostOverviewRow> = emptyList(),
+    val hostsLoading: Boolean = false,
+    val appUpdate: com.dshandroid.app.data.AppUpdateInfo? = null,
+    val appUpdateChecking: Boolean = false,
+    val appUpdateError: String? = null,
+    val pluginsPreflightPlan: com.dshandroid.app.data.PluginPreflightPlan? = null,
+    val preflightLoading: Boolean = false,
+    val preflightError: String? = null,
+    val sessionNoteText: String = "",
+    val sessionNoteUpdatedAt: Long? = null,
+    val turnDiffActionFeedback: String? = null,
+)
+
+/** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
+data class HostOverviewRow(
+    val profileId: String,
+    val name: String,
+    val baseUrl: String,
+    val active: Boolean,
+    val reachable: Boolean = false,
+    val authOk: Boolean = false,
+    val latencyMs: Long = -1L,
+    val sessionCount: Int? = null,
+    val error: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -175,6 +235,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
     private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
     private val outboxStore = com.dshandroid.app.data.cache.OutboxStore(cacheDir)
+    private val sessionNotesStore = com.dshandroid.app.data.cache.SessionNotesStore(cacheDir)
+    private var pendingExportBytes: ByteArray? = null
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -1555,6 +1617,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName
         }.getOrNull() ?: "0.0.0"
 
+    /** Installed app version for the update-check sheet (backlog B7). */
+    fun currentVersionName(): String = appVersionName()
+
     fun loadAnnouncements() {
         val c = client ?: return
         _state.update { it.copy(announcementsLoading = true, announcementsError = null) }
@@ -1645,6 +1710,651 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { c.pluginsState() }
                 .onSuccess { _state.update { s -> s.copy(plugins = it) } }
+        }
+    }
+
+    // ---------- backlog B3-B25 ----------
+
+    /** B5: attention inbox over classified pending state + running sessions (pure reducer). */
+    fun attentionInbox(): com.dshandroid.app.data.AttentionInbox {
+        val s = _state.value
+        fun titleOf(sessionId: String): String =
+            s.sessions.firstOrNull { it.sessionId == sessionId }?.title?.takeIf { it.isNotBlank() }
+                ?: "Session …${sessionId.takeLast(8)}"
+        return com.dshandroid.app.data.buildAttentionInbox(
+            approvals = s.pendingApprovals.values.map { frame ->
+                com.dshandroid.app.data.AttentionEntry(
+                    kind = com.dshandroid.app.data.AttentionKind.APPROVAL,
+                    sessionId = frame.sessionId,
+                    title = titleOf(frame.sessionId),
+                    detail = frame.toolName ?: frame.approvalId,
+                )
+            },
+            questions = s.pendingQuestions.values.flatMap { frame ->
+                frame.questions.map { q ->
+                    com.dshandroid.app.data.AttentionEntry(
+                        kind = com.dshandroid.app.data.AttentionKind.QUESTION,
+                        sessionId = frame.sessionId,
+                        title = titleOf(frame.sessionId),
+                        detail = q.question?.take(80) ?: q.header ?: frame.rpcId,
+                    )
+                }
+            },
+            runningSessions = s.sessions.filter { it.running }.map { session ->
+                com.dshandroid.app.data.AttentionEntry(
+                    kind = com.dshandroid.app.data.AttentionKind.RUNNING,
+                    sessionId = session.sessionId,
+                    title = session.title.takeIf { it.isNotBlank() } ?: "Untitled session",
+                )
+            },
+        )
+    }
+
+    /** B3: downloads the session export zip into memory; the UI saves it via SAF. */
+    fun exportSession(sessionId: String) {
+        val c = client ?: return
+        _state.update { it.copy(exportLoading = true, exportError = null, exportReady = false) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.exportSession(sessionId) } }
+                .onSuccess { bytes ->
+                    pendingExportBytes = bytes
+                    _state.update { it.copy(exportLoading = false, exportReady = true) }
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(exportLoading = false, exportError = e.message ?: "Export failed") }
+                }
+        }
+    }
+
+    /** Hands the downloaded export bytes to the UI saver and clears the buffer. */
+    fun consumeExportBytes(): ByteArray? {
+        val bytes = pendingExportBytes
+        pendingExportBytes = null
+        _state.update { it.copy(exportReady = false) }
+        return bytes
+    }
+
+    fun clearExport() {
+        pendingExportBytes = null
+        _state.update { it.copy(exportReady = false, exportError = null) }
+    }
+
+    /** B4: loads the host permission-preset catalog (with sandbox fallback). */
+    fun loadPermissionCatalog() {
+        val c = client ?: return
+        _state.update { it.copy(permissionLoading = true, permissionError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.permissionPresetsCatalog() } }
+                .onSuccess { catalog ->
+                    _state.update { it.copy(permissionCatalog = catalog, permissionLoading = false) }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            permissionCatalog = null, permissionLoading = false,
+                            permissionError = (e.message ?: "Catalog unavailable") +
+                                " — showing sandbox-mode fallback.",
+                        )
+                    }
+                }
+        }
+    }
+
+    /** B4: applies a preset via the `/permission <value>` slash command (web parity). */
+    fun setPermissionPreset(sessionId: String, value: String) {
+        val c = client ?: return
+        _state.update { it.copy(permissionFeedback = "Switching to $value…") }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.sendCommand(sessionId, "/permission $value") } }
+                .onSuccess { submit ->
+                    val op = submit.operation
+                    if (submit.accepted && op != null) startCommandPoll(sessionId, "/permission $value", op)
+                    _state.update { it.copy(permissionFeedback = "Requested $value — watching for the host outcome.") }
+                }
+                .onFailure { e -> _state.update { it.copy(permissionFeedback = e.message ?: "Preset switch failed") } }
+        }
+    }
+
+    /** B8: loads the host prompt queue snapshot for the open session. */
+    fun loadQueue(sessionId: String) {
+        val c = client ?: return
+        _state.update { it.copy(queueLoading = true, queueError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }
+                .onSuccess { snap -> _state.update { it.copy(queueSnapshot = snap, queueLoading = false) } }
+                .onFailure { e -> _state.update { it.copy(queueLoading = false, queueError = e.message ?: "Queue unavailable") } }
+        }
+    }
+
+    /**
+     * B8: mutates one queue item (steer/remove/edit). Re-reads the snapshot
+     * first and sends the current content as expectedContent for edits, so a
+     * stale editor can never overwrite a changed item (host-queue parity).
+     */
+    fun updateQueueItem(sessionId: String, itemId: String, kind: String, newText: String? = null) {
+        val c = client ?: return
+        _state.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
+        viewModelScope.launch {
+            try {
+                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
+                val item = snap.items.firstOrNull { it.id == itemId }
+                if (item == null || !com.dshandroid.app.data.queueItemActionable(item)) {
+                    _state.update { it.copy(queueLoading = false, queueFeedback = "Item is no longer pending.") }
+                    return@launch
+                }
+                if (kind == "steer" && (item.placement != "queued" || !snap.running)) {
+                    _state.update { it.copy(queueLoading = false, queueFeedback = "This turn no longer accepts steering.") }
+                    return@launch
+                }
+                val action = com.dshandroid.app.data.queueActionObject(kind, newText)
+                val expected = if (kind == "edit") item.content else null
+                val accepted = withContext(Dispatchers.IO) { c.updateQueue(sessionId, itemId, action, expected) }
+                _state.update {
+                    it.copy(
+                        queueLoading = false,
+                        queueFeedback = if (accepted) "Host accepted the queue change." else "Host did not confirm the queue change.",
+                    )
+                }
+                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
+                if (fresh != null) _state.update { it.copy(queueSnapshot = fresh) }
+            } catch (e: Exception) {
+                _state.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Queue update failed (not retried)") }
+            }
+        }
+    }
+
+    /** B8: steers every queued item in order (snapshot order), one updateQueue each. */
+    fun steerAllQueued(sessionId: String) {
+        val c = client ?: return
+        _state.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
+        viewModelScope.launch {
+            try {
+                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
+                if (!snap.running) {
+                    _state.update { it.copy(queueLoading = false, queueFeedback = "No turn is running to steer into.") }
+                    return@launch
+                }
+                var acceptedCount = 0
+                for (item in snap.items.filter { it.placement == "queued" }) {
+                    val ok = runCatching {
+                        withContext(Dispatchers.IO) {
+                            c.updateQueue(sessionId, item.id, com.dshandroid.app.data.queueActionObject("steer"))
+                        }
+                    }.getOrDefault(false)
+                    if (ok) acceptedCount++
+                }
+                _state.update {
+                    it.copy(queueLoading = false, queueFeedback = "Host accepted $acceptedCount steered item(s).")
+                }
+                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
+                if (fresh != null) _state.update { it.copy(queueSnapshot = fresh) }
+            } catch (e: Exception) {
+                _state.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Steer failed (not retried)") }
+            }
+        }
+    }
+
+    /** B13: on-demand AI summary for an auto-review-denied approval (consent-gated in UI). */
+    fun explainApproval(sessionId: String, approvalId: String, reason: String?) {
+        val c = client ?: return
+        val key = "$sessionId:$approvalId"
+        if (!com.dshandroid.app.data.isAutoReviewDenial(reason)) {
+            _state.update { it.copy(approvalSummaryError = "AI summary is only available for auto-review denials.") }
+            return
+        }
+        _state.update { it.copy(approvalSummaryLoadingKey = key, approvalSummaryError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.approvalSummary(sessionId, approvalId, null) } }
+                .onSuccess { summary ->
+                    _state.update {
+                        it.copy(
+                            approvalSummaryLoadingKey = null,
+                            approvalSummaries = if (summary == null) it.approvalSummaries
+                            else it.approvalSummaries + (key to summary),
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            approvalSummaryLoadingKey = null,
+                            approvalSummaryError = (e.message ?: "Summary unavailable") +
+                                " — it may have cost tokens; not retried automatically.",
+                        )
+                    }
+                }
+        }
+    }
+
+    /** B9: submits the general feedback form (draft kept in the sheet on failure). */
+    fun submitFeedback(
+        type: String,
+        message: String,
+        contact: String,
+        includeDiagnostics: Boolean,
+        includeCrashLogs: Boolean,
+    ) {
+        val c = client ?: return
+        val body = runCatching {
+            com.dshandroid.app.data.buildFeedbackBody(
+                type = type,
+                message = message,
+                contact = contact,
+                appVersion = appVersionName(),
+                includeDiagnostics = includeDiagnostics,
+                includeCrashLogs = includeCrashLogs,
+            )
+        }.getOrElse { e ->
+            _state.update { it.copy(feedbackResult = e.message ?: "Invalid feedback") }
+            return
+        }
+        _state.update { it.copy(feedbackSending = true, feedbackResult = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.submitFeedback(body) } }
+                .onSuccess { _state.update { it.copy(feedbackSending = false, feedbackResult = "Feedback sent. Thank you!") } }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            feedbackSending = false,
+                            feedbackResult = (e.message ?: "Feedback failed") + " — your text is preserved; you can retry.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearFeedbackResult() = _state.update { it.copy(feedbackResult = null) }
+
+    /** B10: loads the doctor target (plugin path + registered workspaces). */
+    fun loadDoctorTarget() {
+        val c = client ?: return
+        _state.update { it.copy(doctorLoading = true, doctorError = null) }
+        viewModelScope.launch {
+            val target = runCatching { withContext(Dispatchers.IO) { c.doctorTarget() } }.getOrNull()
+            _state.update {
+                it.copy(
+                    doctorLoading = false,
+                    doctorTarget = target,
+                    doctorError = if (target == null) "Doctor target unavailable on this host — the prompt can still be copied." else null,
+                )
+            }
+        }
+    }
+
+    /**
+     * B10: starts a read-only doctor session: creates a fresh session in the
+     * chosen workspace (or the loaded plugin directory) and sends the
+     * diagnostic prompt, then opens it. When creation succeeds but the prompt
+     * fails, the session is still opened and [doctorPromptText] holds the
+     * prompt for manual send (web parity).
+     */
+    fun startDoctorSession(symptom: String, workspaceId: String?, cwd: String?, includeDiagnostics: Boolean) {
+        val c = client ?: return
+        val target = _state.value.doctorTarget
+        val targetLabel = when {
+            workspaceId != null -> target?.workspaces?.firstOrNull { it.workspaceId == workspaceId }
+                ?.let { "Diagnose in workspace ${it.title.ifBlank { it.path }} (${it.path})." }
+            cwd != null -> "Diagnose the currently loaded dsh-remote-plugin at $cwd."
+            else -> null
+        }
+        val promptText = com.dshandroid.app.data.buildDoctorPrompt(
+            symptom = symptom,
+            environmentLines = listOf(
+                "DSH Android ${appVersionName()}",
+                "Gateway: ${_state.value.config?.baseUrl ?: "?"}",
+                "Gateway version: ${_state.value.lastHealth?.version ?: "?"}",
+                "Realtime: ${if (_state.value.realtimeConnected) "connected" else "disconnected"}",
+            ),
+            targetLabel = targetLabel,
+            diagnosticsText = if (includeDiagnostics) diagnosticsText() else null,
+        )
+        _state.update { it.copy(doctorStarting = true, doctorError = null) }
+        viewModelScope.launch {
+            var createdId: String? = null
+            try {
+                createdId = withContext(Dispatchers.IO) { c.createSession(workspaceId = workspaceId, cwd = cwd) }
+                withContext(Dispatchers.IO) {
+                    c.prompt(createdId!!, listOf(ContentBlock.Text(promptText)), mode = "queue")
+                }
+                _state.update { it.copy(doctorStarting = false) }
+                openSession(createdId)
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        doctorStarting = false,
+                        doctorError = if (createdId != null) {
+                            "Doctor session created but the prompt was not sent — it is kept in the sheet for copying."
+                        } else {
+                            e.message ?: "Could not start the doctor session"
+                        },
+                    )
+                }
+                if (createdId != null) openSession(createdId)
+            }
+        }
+    }
+
+    /** Diagnostic prompt text for copy/manual-send fallback (B10). */
+    fun doctorPromptText(): String = com.dshandroid.app.data.buildDoctorPrompt(
+        symptom = "",
+        environmentLines = listOf("DSH Android ${appVersionName()}"),
+        targetLabel = null,
+        diagnosticsText = diagnosticsText(),
+    )
+
+    /** B12: loads the task board + teams for one workspace (read-only). */
+    fun loadBoards(workspaceId: String) {
+        val c = client ?: return
+        _state.update { it.copy(tasksLoading = true, tasksError = null) }
+        viewModelScope.launch {
+            val board = runCatching { withContext(Dispatchers.IO) { c.taskBoard(workspaceId) } }.getOrNull()
+            val teams = runCatching { withContext(Dispatchers.IO) { c.teamsBoard(workspaceId) } }.getOrNull()
+            _state.update {
+                it.copy(
+                    tasksLoading = false,
+                    taskBoard = board,
+                    teamsBoard = teams,
+                    tasksError = when {
+                        board == null && teams == null -> "Boards unavailable on this host."
+                        board != null && !board.available && teams != null && !teams.available ->
+                            "No compatible board service on this host (check plugin diagnostics)."
+                        else -> null
+                    },
+                )
+            }
+        }
+    }
+
+    /** B16: creates a folder in the current browser directory and reloads it. */
+    fun createBrowserFolder(name: String) {
+        val c = client ?: return
+        val parent = _state.value.browserPath
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.fsMkdir(parent, name.trim()) } }
+                .onSuccess { loadBrowser(parent) }
+                .onFailure { e -> _state.update { it.copy(browserError = e.message ?: "Create folder failed") } }
+        }
+    }
+
+    /** B16: loads a text preview for a browser file. */
+    fun loadBrowserPreview(path: String) {
+        val c = client ?: return
+        _state.update { it.copy(browserPreviewLoading = true, browserPreviewError = null, browserPreview = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.fsPreview(path) } }
+                .onSuccess { preview -> _state.update { it.copy(browserPreview = preview, browserPreviewLoading = false) } }
+                .onFailure { e ->
+                    _state.update { it.copy(browserPreviewLoading = false, browserPreviewError = e.message ?: "Preview unavailable") }
+                }
+        }
+    }
+
+    fun clearBrowserPreview() {
+        _state.update { it.copy(browserPreview = null, browserPreviewError = null, browserPreviewLoading = false) }
+    }
+
+    /** B16/B21: saves a host file (preview target) to system Downloads. */
+    fun downloadBrowserFile(path: String, name: String) {
+        val c = client ?: return
+        _state.update { it.copy(downloadFeedback = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = c.fsFile(path)
+                    saveToDownloads(name, bytes)
+                }
+            }.onSuccess { _state.update { it.copy(downloadFeedback = "Saved to Downloads: $name") } }
+                .onFailure { e -> _state.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
+        }
+    }
+
+    /** B21: saves a session attachment (image block) to system Downloads. */
+    fun downloadSessionAttachment(sessionId: String, attachmentId: String, fileName: String) {
+        val c = client ?: return
+        _state.update { it.copy(downloadFeedback = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = c.sessionFile(sessionId, attachmentId)
+                    saveToDownloads(fileName, bytes)
+                }
+            }.onSuccess { _state.update { it.copy(downloadFeedback = "Saved to Downloads: $fileName") } }
+                .onFailure { e -> _state.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
+        }
+    }
+
+    fun clearDownloadFeedback() = _state.update { it.copy(downloadFeedback = null) }
+
+    // ---------- B17: workbench ----------
+
+    private fun workbenchStore(): com.dshandroid.app.data.cache.WorkbenchOrderStore =
+        com.dshandroid.app.data.cache.WorkbenchOrderStore(cacheDir, _state.value.activeProfileId ?: "default")
+
+    fun loadWorkbench() {
+        val c = client ?: return
+        _state.update { it.copy(workbenchLoading = true, workbenchError = null) }
+        viewModelScope.launch {
+            val binding = runCatching { withContext(Dispatchers.IO) { c.workbench() } }.getOrNull()
+            val order = withContext(Dispatchers.IO) { workbenchStore().load() }
+            _state.update {
+                it.copy(
+                    workbenchLoading = false,
+                    workbench = binding,
+                    workbenchOrder = order,
+                    workbenchError = if (binding == null) "Workbench unavailable on this gateway." else null,
+                )
+            }
+        }
+    }
+
+    fun bindWorkbench(path: String) {
+        val c = client ?: return
+        val clean = path.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(workbenchError = "Enter an absolute directory path.") }
+            return
+        }
+        _state.update { it.copy(workbenchLoading = true, workbenchError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.workbenchBind(clean) } }
+                .onSuccess { binding -> _state.update { it.copy(workbenchLoading = false, workbench = binding) } }
+                .onFailure { e ->
+                    _state.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: "Bind failed") }
+                }
+        }
+    }
+
+    fun unbindWorkbench() {
+        val c = client ?: return
+        _state.update { it.copy(workbenchLoading = true, workbenchError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.workbenchUnbind() } }
+                .onSuccess { binding -> _state.update { it.copy(workbenchLoading = false, workbench = binding) } }
+                .onFailure { e ->
+                    _state.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: "Unbind failed") }
+                }
+        }
+    }
+
+    /** B17 reorder commit: persists the client-local order (project or session list). */
+    fun setWorkbenchOrder(order: com.dshandroid.app.data.cache.WorkbenchOrder) {
+        _state.update { it.copy(workbenchOrder = order) }
+        viewModelScope.launch(Dispatchers.IO) { workbenchStore().save(order) }
+    }
+
+    /** B19: forks the open session at a recorded turn seq (decision action). */
+    fun forkTurnAt(sessionId: String, atSeq: Long) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.forkSession(sessionId, atSeq) } }
+                .onSuccess {
+                    _state.update { it.copy(turnDiffActionFeedback = "Forked from seq $atSeq — see the new session in the list.") }
+                    refreshSessions()
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(turnDiffActionFeedback = e.message ?: "Fork failed") }
+                }
+        }
+    }
+
+    /**
+     * B19 revert-ask: the host has no revert RPC, so the decision action asks
+     * the agent (a normal prompt, single attempt) to revert the turn's files.
+     */
+    fun askRevertTurn(sessionId: String, atSeq: Long, files: List<String>) {
+        val c = client ?: return
+        val fileList = files.take(20).joinToString("\n") { "- $it" }
+        val text = "Please revert the file changes from your turn ending at seq $atSeq" +
+            if (fileList.isNotEmpty()) ":\n$fileList" else "." +
+            "\nRestore those files to their state before that turn, then confirm what you changed."
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { c.prompt(sessionId, listOf(ContentBlock.Text(text)), mode = "queue") }
+            }.onSuccess {
+                _state.update { it.copy(turnDiffActionFeedback = "Asked the agent to revert that turn.") }
+            }.onFailure { e ->
+                _state.update { it.copy(turnDiffActionFeedback = (e.message ?: "Revert-ask failed") + " — not retried automatically.") }
+            }
+        }
+    }
+
+    fun clearTurnDiffActionFeedback() = _state.update { it.copy(turnDiffActionFeedback = null) }
+
+    /** B20: loads per-session cost insights for the open session. */
+    fun loadSessionCost(sessionId: String) {
+        val c = client ?: return
+        _state.update { it.copy(costLoading = true, costError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.sessionCostInsights(sessionId) } }
+                .onSuccess { cost -> _state.update { it.copy(sessionCost = cost, costLoading = false) } }
+                .onFailure { e ->
+                    _state.update { it.copy(costLoading = false, costError = e.message ?: "Cost insights unavailable") }
+                }
+        }
+    }
+
+    /** B18: probes every saved profile (health/auth/session count) for the overview. */
+    fun loadHostsOverview() {
+        val profiles = _state.value.profiles
+        if (profiles.isEmpty()) return
+        _state.update { it.copy(hostsLoading = true) }
+        viewModelScope.launch {
+            val activeId = _state.value.activeProfileId
+            val rows = profiles.map { profile ->
+                viewModelScope.async {
+                    val cfg = ConfigStore.Config(profile.baseUrl, profile.token, profile.clientId)
+                    val relayCfg = runCatching { withContext(Dispatchers.IO) { relayStore.load(profile.id) } }.getOrNull()
+                    val api = RelayClientFactory.build(cfg, relayCfg)
+                    val probe = runCatching { withContext(Dispatchers.IO) { api.probe() } }.getOrNull()
+                    val count = if (profile.id == activeId) _state.value.sessions.size
+                    else runCatching { withContext(Dispatchers.IO) { api.listSessions().size } }.getOrNull()
+                    HostOverviewRow(
+                        profileId = profile.id,
+                        name = profile.name,
+                        baseUrl = profile.baseUrl,
+                        active = profile.id == activeId,
+                        reachable = probe?.reachable ?: false,
+                        authOk = probe?.authOk ?: false,
+                        latencyMs = probe?.latencyMs ?: -1L,
+                        sessionCount = count,
+                        error = probe?.error,
+                    )
+                }
+            }.map { it.await() }
+            _state.update { it.copy(hostsOverview = rows, hostsLoading = false) }
+        }
+    }
+
+    /** B7: checks GitHub Releases for a newer DSH Android build (own repo only). */
+    fun checkAppUpdate() {
+        if (_state.value.appUpdateChecking) return
+        _state.update { it.copy(appUpdateChecking = true, appUpdateError = null) }
+        viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) {
+                    val request = okhttp3.Request.Builder()
+                        .url(com.dshandroid.app.data.appUpdateApiUrl())
+                        .header("User-Agent", "DSH-Android/${appVersionName()}")
+                        .header("Accept", "application/vnd.github+json")
+                        .get()
+                        .build()
+                    val client = okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Update check failed: HTTP ${response.code}")
+                        }
+                        val element = runCatching {
+                            kotlinx.serialization.json.Json.parseToJsonElement(body)
+                        }.getOrNull()
+                        com.dshandroid.app.data.parseLatestRelease(element)
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        appUpdateChecking = false,
+                        appUpdate = info,
+                        appUpdateError = if (info == null) "Could not read the latest release." else null,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(appUpdateChecking = false, appUpdateError = e.message ?: "Update check failed")
+                }
+            }
+        }
+    }
+
+    /** B23: runs the read-only plugins preflight plan for one installed plugin. */
+    fun runPluginsPreflight(action: String, name: String, version: String? = null) {
+        val c = client ?: return
+        _state.update { it.copy(preflightLoading = true, preflightError = null, pluginsPreflightPlan = null) }
+        viewModelScope.launch {
+            try {
+                val revision = runCatching { withContext(Dispatchers.IO) { c.pluginsRevision() } }.getOrNull()
+                val plan = withContext(Dispatchers.IO) { c.pluginsPreflight(action, name, version, revision) }
+                _state.update {
+                    it.copy(
+                        preflightLoading = false,
+                        pluginsPreflightPlan = plan,
+                        preflightError = if (plan == null) "Host returned no preflight plan." else null,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(preflightLoading = false, preflightError = e.message ?: "Preflight failed")
+                }
+            }
+        }
+    }
+
+    fun clearPreflight() {
+        _state.update { it.copy(pluginsPreflightPlan = null, preflightError = null) }
+    }
+
+    /** B11: loads the device-local note for a session. */
+    fun loadSessionNote(sessionId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val note = sessionNotesStore.load(sessionId)
+            _state.update {
+                it.copy(
+                    sessionNoteText = note?.text.orEmpty(),
+                    sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 },
+                )
+            }
+        }
+    }
+
+    /** B11: saves (or clears, when blank) the device-local session note. */
+    fun saveSessionNote(sessionId: String, text: String) {
+        _state.update { it.copy(sessionNoteText = text) }
+        viewModelScope.launch(Dispatchers.IO) {
+            sessionNotesStore.save(sessionId, text)
+            val note = sessionNotesStore.load(sessionId)
+            _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
         }
     }
 

@@ -21,6 +21,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -284,6 +288,8 @@ fun FileBrowserLite(
   onPickFile: (FsEntry) -> Unit,
   onNavigateUp: () -> Unit,
   onClose: () -> Unit,
+  onCreateFolder: ((String) -> Unit)? = null,
+  onPreviewFile: ((FsEntry) -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
@@ -305,6 +311,33 @@ fun FileBrowserLite(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+        }
+        if (onCreateFolder != null) {
+          var folderOpen by remember { mutableStateOf(false) }
+          var folderName by remember { mutableStateOf("") }
+          IconButton(onClick = { folderOpen = true }) { Text("＋📁") }
+          if (folderOpen) {
+            androidx.compose.material3.AlertDialog(
+              onDismissRequest = { folderOpen = false },
+              title = { Text("New folder") },
+              text = {
+                androidx.compose.material3.OutlinedTextField(
+                  value = folderName,
+                  onValueChange = { folderName = it },
+                  label = { Text("Folder name") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              },
+              confirmButton = {
+                androidx.compose.material3.TextButton(
+                  onClick = { folderOpen = false; onCreateFolder(folderName.trim()); folderName = "" },
+                  enabled = folderName.isNotBlank(),
+                ) { Text("Create") }
+              },
+              dismissButton = { androidx.compose.material3.TextButton(onClick = { folderOpen = false }) { Text("Cancel") } },
+            )
+          }
         }
         IconButton(onClick = onClose) { Text("✕") }
       }
@@ -355,7 +388,7 @@ fun FileBrowserLite(
           key = { it.path },
           contentType = { entry -> if (entry.isDir) "dir" else "file" },
         ) { entry ->
-          FsEntryRow(entry = entry, onOpenDir = onOpenDir, onPickFile = onPickFile)
+          FsEntryRow(entry = entry, onOpenDir = onOpenDir, onPickFile = onPickFile, onPreviewFile = onPreviewFile)
         }
       }
     }
@@ -393,6 +426,7 @@ private fun FsEntryRow(
   entry: FsEntry,
   onOpenDir: (FsEntry) -> Unit,
   onPickFile: (FsEntry) -> Unit,
+  onPreviewFile: ((FsEntry) -> Unit)? = null,
 ) {
   Row(
     verticalAlignment = Alignment.CenterVertically,
@@ -421,6 +455,65 @@ private fun FsEntryRow(
     }
     if (entry.isDir) {
       Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else if (onPreviewFile != null) {
+      androidx.compose.material3.TextButton(onClick = { onPreviewFile(entry) }) { Text("Preview") }
+    }
+  }
+}
+
+/**
+ * Text preview sheet for one host file (backlog B16, GET /fs/preview). The
+ * body is shown verbatim (monospace, scrollable); [onSave] downloads the raw
+ * file via /fs/file. Shown by the caller when a preview is loaded.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FsPreviewSheet(
+  name: String,
+  content: String,
+  sizeBytes: Long?,
+  loading: Boolean,
+  error: String?,
+  onSave: (() -> Unit)? = null,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+          Text(
+            formatFsSize(sizeBytes).ifBlank { "Text preview" },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        if (onSave != null) {
+          androidx.compose.material3.TextButton(onClick = onSave) { Text("Save") }
+        }
+        IconButton(onClick = onDismiss) { Text("✕") }
+      }
+      HorizontalDivider()
+      when {
+        loading -> Text("Loading preview…", modifier = Modifier.padding(24.dp))
+        !error.isNullOrBlank() -> Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(24.dp))
+        content.isBlank() -> Text("Empty file.", modifier = Modifier.padding(24.dp))
+        else -> androidx.compose.foundation.lazy.LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+          item(key = "__body__", contentType = "body") {
+            Text(
+              content,
+              style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+            )
+          }
+        }
+      }
     }
   }
 }

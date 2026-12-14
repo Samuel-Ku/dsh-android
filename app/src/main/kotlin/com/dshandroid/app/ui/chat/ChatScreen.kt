@@ -59,6 +59,7 @@ import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.ParsedBlock
 import com.dshandroid.app.data.QuestionAnswer
 import com.dshandroid.app.data.contextPressure
+import com.dshandroid.app.data.currentPermissionPreset
 import com.dshandroid.app.data.goalPhase
 import com.dshandroid.app.data.goalText
 import com.dshandroid.app.data.parseMessage
@@ -96,6 +97,35 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     var markupImage by remember { mutableStateOf<String?>(null) }
     var historyOpen by remember { mutableStateOf(false) }
     var turnDiffOpen by remember { mutableStateOf(false) }
+    var permOpen by remember { mutableStateOf(false) }
+    var queueOpen by remember { mutableStateOf(false) }
+    var noteOpen by remember { mutableStateOf(false) }
+    var costOpen by remember { mutableStateOf(false) }
+    var boardsOpen by remember { mutableStateOf(false) }
+    var boardsWorkspaceId by remember(sessionId) { mutableStateOf<String?>(null) }
+    var explainApproval by remember { mutableStateOf<com.dshandroid.app.data.RealtimeFrame.ApprovalRequested?>(null) }
+    var revertAskOpen by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            val bytes = vm.consumeExportBytes()
+            if (bytes != null) {
+                exportScope.launch(Dispatchers.IO) {
+                    runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+                }
+            }
+        } else {
+            vm.clearExport()
+        }
+    }
+    LaunchedEffect(state.exportReady) {
+        if (state.exportReady) {
+            exportLauncher.launch(com.dshandroid.app.data.sessionExportFileName(sessionId))
+        }
+    }
     // Awareness data derived once per projections change (cheap; projections are small).
     val goalText = remember(state.projections) { state.projections.goalText() }
     val goalPhase = remember(state.projections) { state.projections.goalPhase() }
@@ -138,6 +168,20 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_pending_ops)) }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_skills)) }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_schedules)) }, onClick = { menuOpen = false; vm.loadSchedules(); schedulesOpen = true })
+                            DropdownMenuItem(text = { Text("Permission preset") }, onClick = { menuOpen = false; vm.loadPermissionCatalog(); permOpen = true })
+                            DropdownMenuItem(text = { Text("Prompt queue") }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
+                            DropdownMenuItem(text = { Text("Session note") }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
+                            DropdownMenuItem(text = { Text("Session cost") }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
+                            DropdownMenuItem(text = { Text(if (state.exportLoading) "Exporting…" else "Export session (.zip)") }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
+                            DropdownMenuItem(text = { Text("Task board & teams") }, onClick = {
+                                menuOpen = false
+                                val wsId = boardsWorkspaceId
+                                    ?: state.sessions.firstOrNull { it.sessionId == sessionId }?.workspaceId
+                                    ?: state.workspaces.firstOrNull()?.workspaceId
+                                boardsWorkspaceId = wsId
+                                if (wsId != null) vm.loadBoards(wsId)
+                                boardsOpen = true
+                            })
                         }
                     }
                 },
@@ -147,6 +191,18 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (state.chatError != null) {
                 Text(state.chatError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+            if (state.exportLoading) {
+                Text("Exporting session…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            }
+            state.exportError?.let { err ->
+                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            }
+            state.approvalSummaryError?.let { err ->
+                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            }
+            state.downloadFeedback?.let { feedback ->
+                Text(feedback, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             }
             state.commandOutcomes.lastOrNull()?.let { outcome ->
                 Text(outcome, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
@@ -162,11 +218,17 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             }
             // Pending approvals / questions (above composer, from most recent)
             state.pendingApprovals.values.filter { it.sessionId == sessionId }.forEach { approval ->
+                val summaryKey = "$sessionId:${approval.approvalId}"
                 ApprovalCard(
                     toolName = approval.toolName ?: "tool",
                     reason = approval.reason,
                     onAllow = { vm.decideApproval(approval.rpcId, sessionId, approval.approvalId, allowed = true) },
                     onReject = { vm.decideApproval(approval.rpcId, sessionId, approval.approvalId, allowed = false) },
+                    onExplain = if (com.dshandroid.app.data.isAutoReviewDenial(approval.reason)) {
+                        { explainApproval = approval }
+                    } else null,
+                    summaryText = state.approvalSummaries[summaryKey],
+                    summaryLoading = state.approvalSummaryLoadingKey == summaryKey,
                 )
             }
             state.pendingQuestions.values.filter { it.sessionId == sessionId }.forEach { q ->
@@ -565,7 +627,36 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 vm.loadTurnDiff(sessionId, seq, row.index)
             },
             onBackToFiles = { vm.closeTurnDiffFile() },
-            onDismiss = { turnDiffOpen = false },
+            onDismiss = { turnDiffOpen = false; vm.clearTurnDiffActionFeedback() },
+            onForkFromHere = {
+                val seq = state.turnChangesSeq ?: return@TurnDiffSheet
+                vm.forkTurnAt(sessionId, seq)
+            },
+            onAskRevert = { revertAskOpen = true },
+            actionFeedback = state.turnDiffActionFeedback,
+        )
+    }
+    if (revertAskOpen) {
+        val files = state.turnChanges?.files?.map { it.path } ?: emptyList()
+        AlertDialog(
+            onDismissRequest = { revertAskOpen = false },
+            title = { Text("Ask agent to revert?") },
+            text = {
+                Text(
+                    "This sends a prompt asking the agent to revert the changes from seq " +
+                        "${state.turnChangesSeq ?: "?"}" +
+                        if (files.isNotEmpty()) ": " + files.take(5).joinToString(", ") else "" +
+                        "."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    revertAskOpen = false
+                    val seq = state.turnChangesSeq ?: return@TextButton
+                    vm.askRevertTurn(sessionId, seq, files)
+                }) { Text("Send revert-ask") }
+            },
+            dismissButton = { TextButton(onClick = { revertAskOpen = false }) { Text("Cancel") } },
         )
     }
     if (subagentsOpen) {
@@ -595,6 +686,100 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 vm.loadBrowser(parent)
             },
             onClose = { vm.closeBrowser() },
+            onCreateFolder = { name -> vm.createBrowserFolder(name) },
+            onPreviewFile = { entry -> vm.loadBrowserPreview(entry.path) },
+        )
+    }
+    if (state.browserPreview != null || state.browserPreviewLoading || state.browserPreviewError != null) {
+        val preview = state.browserPreview
+        FsPreviewSheet(
+            name = preview?.name ?: "Preview",
+            content = preview?.content.orEmpty(),
+            sizeBytes = preview?.size,
+            loading = state.browserPreviewLoading,
+            error = state.browserPreviewError,
+            onSave = preview?.let { p -> { vm.downloadBrowserFile(p.path, p.name) } },
+            onDismiss = { vm.clearBrowserPreview() },
+        )
+    }
+
+    // ---------- backlog B3-B25 sheets ----------
+    if (permOpen) {
+        PermissionPresetsSheet(
+            catalog = state.permissionCatalog,
+            currentValue = state.projections.currentPermissionPreset(),
+            loading = state.permissionLoading,
+            error = state.permissionError,
+            feedback = state.permissionFeedback,
+            onSelect = { value -> vm.setPermissionPreset(sessionId, value) },
+            onRefresh = { vm.loadPermissionCatalog() },
+            onDismiss = { permOpen = false },
+        )
+    }
+    if (queueOpen) {
+        PromptQueueSheet(
+            snapshot = state.queueSnapshot,
+            loading = state.queueLoading,
+            error = state.queueError,
+            feedback = state.queueFeedback,
+            onSteer = { item -> vm.updateQueueItem(sessionId, item.id, "steer") },
+            onRemove = { item -> vm.updateQueueItem(sessionId, item.id, "remove") },
+            onEdit = { item, text -> vm.updateQueueItem(sessionId, item.id, "edit", text) },
+            onSteerAll = { vm.steerAllQueued(sessionId) },
+            onRefresh = { vm.loadQueue(sessionId) },
+            onDismiss = { queueOpen = false },
+        )
+    }
+    if (noteOpen) {
+        SessionNoteSheet(
+            initialText = state.sessionNoteText,
+            updatedAt = state.sessionNoteUpdatedAt,
+            onSave = { text -> vm.saveSessionNote(sessionId, text) },
+            onDismiss = { noteOpen = false },
+        )
+    }
+    if (costOpen) {
+        SessionCostSheet(
+            cost = state.sessionCost,
+            loading = state.costLoading,
+            error = state.costError,
+            onRefresh = { vm.loadSessionCost(sessionId) },
+            onDismiss = { costOpen = false },
+        )
+    }
+    if (boardsOpen) {
+        BoardsSheet(
+            workspaces = state.workspaces,
+            selectedWorkspaceId = boardsWorkspaceId,
+            taskBoard = state.taskBoard,
+            teamsBoard = state.teamsBoard,
+            loading = state.tasksLoading,
+            error = state.tasksError,
+            onSelectWorkspace = { wsId -> boardsWorkspaceId = wsId; vm.loadBoards(wsId) },
+            onRefresh = { boardsWorkspaceId?.let { vm.loadBoards(it) } },
+            onOpenSession = { sid -> vm.openSession(sid); boardsOpen = false },
+            onDismiss = { boardsOpen = false },
+        )
+    }
+    explainApproval?.let { approval ->
+        AlertDialog(
+            onDismissRequest = { explainApproval = null },
+            title = { Text("Generate AI summary?") },
+            text = {
+                Text(
+                    "This sends the approval's tool name and review reason to the current " +
+                        "session model for a short summary. It uses tokens; the full " +
+                        "conversation and tool arguments are not sent. The summary is " +
+                        "reference only — Allow/Reject are unchanged."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    explainApproval = null
+                    vm.explainApproval(sessionId, approval.approvalId, approval.reason)
+                }) { Text("Generate") }
+            },
+            dismissButton = { TextButton(onClick = { explainApproval = null }) { Text("Cancel") } },
         )
     }
 }
@@ -701,8 +886,19 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
         is ParsedBlock.ImageInline -> Base64Image(block.base64, onClick = { onImageClick(block.base64) })
         is ParsedBlock.ImageRef -> {
             val b64 = state.attachedImagesBase64[block.ref.attachmentId]
-            if (b64 != null) Base64Image(b64, onClick = { onImageClick(b64) })
-            else {
+            if (b64 != null) {
+                Column {
+                    Base64Image(b64, onClick = { onImageClick(b64) })
+                    // B21: download the original attachment via /remote/api/session-file.
+                    TextButton(onClick = {
+                        vm.downloadSessionAttachment(
+                            sessionId,
+                            block.ref.attachmentId,
+                            block.ref.name ?: "image-${block.ref.attachmentId.takeLast(8)}.png",
+                        )
+                    }) { Text("Save original") }
+                }
+            } else {
                 LaunchedEffect(block.ref.attachmentId) { vm.ensureAttachmentImage(sessionId, block.ref) }
                 Text("[image: ${block.ref.name ?: "attachment"}]", style = MaterialTheme.typography.bodySmall)
             }
@@ -759,7 +955,15 @@ private fun parseToolResult(event: ChatEvent): Pair<String, Boolean>? {
 }
 
 @Composable
-private fun ApprovalCard(toolName: String, reason: String?, onAllow: () -> Unit, onReject: () -> Unit) {
+private fun ApprovalCard(
+    toolName: String,
+    reason: String?,
+    onAllow: () -> Unit,
+    onReject: () -> Unit,
+    onExplain: (() -> Unit)? = null,
+    summaryText: String? = null,
+    summaryLoading: Boolean = false,
+) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(modifier = Modifier.padding(10.dp)) {
             Text("Approval: $toolName", fontWeight = FontWeight.Bold)
@@ -767,6 +971,15 @@ private fun ApprovalCard(toolName: String, reason: String?, onAllow: () -> Unit,
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 Button(onClick = onAllow) { Text("Allow once") }
                 OutlinedButton(onClick = onReject) { Text("Reject") }
+            }
+            // B13: on-demand AI summary for auto-review denials only (consent in caller).
+            if (onExplain != null) {
+                OutlinedButton(onClick = onExplain, enabled = !summaryLoading && summaryText == null, modifier = Modifier.padding(top = 6.dp)) {
+                    Text(if (summaryLoading) "Summarizing…" else "Explain (AI summary, uses tokens)")
+                }
+            }
+            summaryText?.let {
+                Text("AI summary (reference only): $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }

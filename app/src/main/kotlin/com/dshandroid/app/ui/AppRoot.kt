@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
@@ -18,8 +19,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -32,12 +39,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dshandroid.app.ui.chat.ChatScreen
@@ -209,6 +218,24 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     var addProfileOpen by remember { mutableStateOf(false) }
     var annOpen by remember { mutableStateOf(false) }
     var relayProfile by remember { mutableStateOf<com.dshandroid.app.ui.chat.ProfileRow?>(null) }
+    var attentionOpen by remember { mutableStateOf(false) }
+    var hostsOpen by remember { mutableStateOf(false) }
+    var workbenchOpen by remember { mutableStateOf(false) }
+    var boardsOpen by remember { mutableStateOf(false) }
+    var boardsWorkspaceId by remember { mutableStateOf<String?>(null) }
+    var doctorOpen by remember { mutableStateOf(false) }
+    var feedbackOpen by remember { mutableStateOf(false) }
+    var updateOpen by remember { mutableStateOf(false) }
+    var preflightOpen by remember { mutableStateOf(false) }
+    val drawerState = remember { DrawerState(DrawerValue.Closed) }
+    val drawerScope = rememberCoroutineScope()
+    val attentionCount = remember(state.pendingApprovals, state.pendingQuestions) {
+        state.pendingApprovals.size + state.pendingQuestions.size
+    }
+    fun closeDrawerThen(action: () -> Unit) {
+        drawerScope.launch { drawerState.close() }
+        action()
+    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
     val pendingBySession = remember(state.pendingApprovals, state.pendingQuestions) {
@@ -230,11 +257,102 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
     }
     LaunchedEffect(Unit) { vm.refreshWorkspaces() }
     LaunchedEffect(query) { vm.searchHost(query) }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        // Built-in edge-swipe gesture: arbitrates with the system back
+        // gesture correctly, unlike a raw overlay detector (B24).
+        gesturesEnabled = true,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text("DSH Android", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(16.dp))
+                HorizontalDivider()
+                NavigationDrawerItem(
+                    label = { Text(if (attentionCount > 0) "Needs attention ($attentionCount)" else "Needs attention") },
+                    selected = false,
+                    onClick = { closeDrawerThen { attentionOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Hosts overview") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadHostsOverview(); hostsOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Workbench") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Task board & teams") },
+                    selected = false,
+                    onClick = {
+                        closeDrawerThen {
+                            val wsId = boardsWorkspaceId ?: state.workspaces.firstOrNull()?.workspaceId
+                            boardsWorkspaceId = wsId
+                            if (wsId != null) vm.loadBoards(wsId)
+                            boardsOpen = true
+                        }
+                    },
+                )
+                HorizontalDivider()
+                NavigationDrawerItem(
+                    label = { Text("AI troubleshooter") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadDoctorTarget(); doctorOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Send feedback") },
+                    selected = false,
+                    onClick = { closeDrawerThen { feedbackOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Check for updates") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.checkAppUpdate(); updateOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Plugins preflight") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadPlugins(); preflightOpen = true } },
+                )
+                HorizontalDivider()
+                NavigationDrawerItem(
+                    label = { Text("Diagnostics") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.refreshDiagnostics(); diagOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Gateways") },
+                    selected = false,
+                    onClick = { closeDrawerThen { profilesOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Announcements") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Settings") },
+                    selected = false,
+                    onClick = { closeDrawerThen { disconnectConfirm = true } },
+                )
+            }
+        },
+    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("DSH Android") },
+                navigationIcon = {
+                    // B24: drawer affordance (edge swipe is OEM-dependent;
+                    // the button guarantees reachability everywhere).
+                    TextButton(onClick = { drawerScope.launch { drawerState.open() } }) { Text("☰") }
+                },
                 actions = {
+                    TextButton(onClick = { attentionOpen = true }) {
+                        Text(if (attentionCount > 0) "◉ $attentionCount" else "◉")
+                    }
                     TextButton(onClick = { createOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_new)) }
                     TextButton(onClick = { vm.refreshSessions() }) { Text("↻") }
                     TextButton(onClick = { disconnectConfirm = true }) { Text("⚙") }
@@ -290,6 +408,12 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     Button(onClick = { createOpen = true }, modifier = Modifier.padding(top = 8.dp)) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_create)) }
                 }
             } else {
+              // B18: pull-down refresh on the sessions home (the edge-swipe
+              // drawer above is the pull-down server switcher).
+              androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                  isRefreshing = state.sessionsLoading,
+                  onRefresh = { vm.refreshSessions() },
+              ) {
                 LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(visibleSessions, key = { it.sessionId }, contentType = { "session" }) { session ->
                         Card(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(session.sessionId) }) {
@@ -319,8 +443,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         }
                     }
                 }
+              }
             }
         }
+    }
+    }
     }
     if (disconnectConfirm) {
         AlertDialog(
@@ -361,6 +488,19 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true }) {
                         Text(if (unseen > 0) "Announcements ($unseen new)" else "Announcements")
                     }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadHostsOverview(); hostsOpen = true }) { Text("Hosts overview") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true }) { Text("Workbench") }
+                    TextButton(onClick = {
+                        disconnectConfirm = false
+                        val wsId = boardsWorkspaceId ?: state.workspaces.firstOrNull()?.workspaceId
+                        boardsWorkspaceId = wsId
+                        if (wsId != null) vm.loadBoards(wsId)
+                        boardsOpen = true
+                    }) { Text("Task board & teams") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadDoctorTarget(); doctorOpen = true }) { Text("AI troubleshooter") }
+                    TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
                     Text(
                         androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.disconnect_question),
                         style = MaterialTheme.typography.bodySmall,
@@ -540,6 +680,105 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 ) { Text("Probe & add") }
             },
             dismissButton = { TextButton(onClick = { addProfileOpen = false }) { Text("Cancel") } },
+        )
+    }
+    // ---------- backlog B3-B25 sheets ----------
+    if (attentionOpen) {
+        com.dshandroid.app.ui.chat.AttentionInboxSheet(
+            inbox = vm.attentionInbox(),
+            onOpenSession = { sid -> attentionOpen = false; vm.openSession(sid) },
+            onDismiss = { attentionOpen = false },
+            otherProfiles = state.profiles
+                .filter { it.id != state.activeProfileId }
+                .map { com.dshandroid.app.ui.chat.ProfileRow(it.id, it.name, it.baseUrl, false) },
+            onSwitchProfile = { id -> attentionOpen = false; vm.switchProfile(id) },
+        )
+    }
+    if (hostsOpen) {
+        com.dshandroid.app.ui.chat.HostsOverviewSheet(
+            rows = state.hostsOverview,
+            loading = state.hostsLoading,
+            onSwitch = { id -> hostsOpen = false; vm.switchProfile(id) },
+            onRefresh = { vm.loadHostsOverview() },
+            onDismiss = { hostsOpen = false },
+        )
+    }
+    if (workbenchOpen) {
+        com.dshandroid.app.ui.chat.WorkbenchSheet(
+            binding = state.workbench,
+            workspaces = state.workspaces,
+            sessions = state.sessions,
+            archivedIds = state.archivedIds,
+            order = state.workbenchOrder,
+            loading = state.workbenchLoading,
+            error = state.workbenchError,
+            onBind = { path -> vm.bindWorkbench(path) },
+            onUnbind = { vm.unbindWorkbench() },
+            onSetOrder = { order -> vm.setWorkbenchOrder(order) },
+            onOpenSession = { sid -> workbenchOpen = false; vm.openSession(sid) },
+            onCreateSession = { wsId -> workbenchOpen = false; vm.createSession(wsId) },
+            onDismiss = { workbenchOpen = false },
+        )
+    }
+    if (boardsOpen) {
+        com.dshandroid.app.ui.chat.BoardsSheet(
+            workspaces = state.workspaces,
+            selectedWorkspaceId = boardsWorkspaceId,
+            taskBoard = state.taskBoard,
+            teamsBoard = state.teamsBoard,
+            loading = state.tasksLoading,
+            error = state.tasksError,
+            onSelectWorkspace = { wsId -> boardsWorkspaceId = wsId; vm.loadBoards(wsId) },
+            onRefresh = { boardsWorkspaceId?.let { vm.loadBoards(it) } },
+            onOpenSession = { sid -> boardsOpen = false; vm.openSession(sid) },
+            onDismiss = { boardsOpen = false },
+        )
+    }
+    if (doctorOpen) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        com.dshandroid.app.ui.chat.DoctorSheet(
+            target = state.doctorTarget,
+            loading = state.doctorLoading,
+            error = state.doctorError,
+            starting = state.doctorStarting,
+            promptFallback = state.doctorError?.let { vm.doctorPromptText() },
+            onStart = { symptom, wsId, cwd, includeDiag ->
+                vm.startDoctorSession(symptom, wsId, cwd, includeDiag)
+            },
+            onCopyPrompt = { prompt ->
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(prompt))
+            },
+            onDismiss = { doctorOpen = false },
+        )
+    }
+    if (feedbackOpen) {
+        com.dshandroid.app.ui.chat.FeedbackSheet(
+            sending = state.feedbackSending,
+            result = state.feedbackResult,
+            onSubmit = { type, message, contact, incDiag, incCrash ->
+                vm.submitFeedback(type, message, contact, incDiag, incCrash)
+            },
+            onDismiss = { feedbackOpen = false; vm.clearFeedbackResult() },
+        )
+    }
+    if (updateOpen) {
+        com.dshandroid.app.ui.chat.AppUpdateSheet(
+            currentVersion = vm.currentVersionName(),
+            update = state.appUpdate,
+            checking = state.appUpdateChecking,
+            error = state.appUpdateError,
+            onCheck = { vm.checkAppUpdate() },
+            onDismiss = { updateOpen = false },
+        )
+    }
+    if (preflightOpen) {
+        com.dshandroid.app.ui.chat.PluginsPreflightSheet(
+            plugins = state.plugins,
+            plan = state.pluginsPreflightPlan,
+            loading = state.preflightLoading,
+            error = state.preflightError,
+            onRun = { action, name, version -> vm.runPluginsPreflight(action, name, version) },
+            onDismiss = { preflightOpen = false; vm.clearPreflight() },
         )
     }
     LaunchedEffect(createOpen) { if (createOpen) vm.loadAgentPresets() }

@@ -22,6 +22,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // B24: reserve the left edge strip for the navigation drawer swipe;
+        // without the exclusion the system back gesture wins on
+        // gesture-navigation devices. (Right-edge back still works.)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val stripPx = (32 * resources.displayMetrics.density).toInt()
+            val exclusion = listOf(
+                android.graphics.Rect(0, 0, stripPx, resources.displayMetrics.heightPixels),
+            )
+            // PhoneWindow rejects the call before the decor view is attached
+            // ("view not added"), so apply it once the view is posted.
+            window.decorView.post {
+                runCatching { window.systemGestureExclusionRects = exclusion }
+                runCatching { window.decorView.systemGestureExclusionRects = exclusion }
+            }
+        }
         requestNotificationPermissionIfConfigured()
         val seedIdx = ConfigStore(this).themeSeed
         val seedColor = com.dshandroid.app.ui.theme.ThemeSeedOptions.getOrNull(seedIdx)

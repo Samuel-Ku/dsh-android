@@ -267,4 +267,98 @@ interface GatewayApi {
    * defensively (missing fields default, malformed rows skipped).
    */
   suspend fun crashLogs(): CrashLogs
+
+  // -- Backlog B3-B25 slice ----------------------------------------------------
+
+  /**
+   * B3: GET /api/session.export?sessionId=&includeDescendants=true (zip bytes).
+   * Long-running on the gateway (130s upstream timeout), single attempt with
+   * a 140s client timeout and a 64MiB cap. Throws [GatewayException].
+   */
+  suspend fun exportSession(sessionId: String): ByteArray
+
+  /** B4: permissionPresets.catalog RPC (host-provided preset catalog). */
+  suspend fun permissionPresetsCatalog(): PermissionCatalog
+
+  /** B8: session.queueState RPC snapshot ({items, seq, running}). */
+  suspend fun queueState(sessionId: String): QueueSnapshot
+
+  /**
+   * B8: session.updateQueue write. [action] is {kind} / {kind:"edit",content};
+   * [expectedContent] is required by the host for edits (optimistic guard).
+   * Returns the host's accepted flag; single attempt, never retried here.
+   */
+  suspend fun updateQueue(
+    sessionId: String,
+    itemId: String,
+    action: JsonObject,
+    expectedContent: JsonElement? = null,
+  ): Boolean
+
+  /**
+   * B9: POST /feedback with a general feedback body ([buildFeedbackBody]).
+   * True on HTTP 2xx {ok:true}; throws [GatewayException] otherwise.
+   */
+  suspend fun submitFeedback(body: JsonObject): Boolean
+
+  /**
+   * B10: GET /remote/api/doctor/target (doctor session target). Throws
+   * [GatewayException] on HTTP/ok failures; null when the shape is unusable.
+   */
+  suspend fun doctorTarget(): DoctorTarget?
+
+  /** B12: GET /remote/api/task-board?workspaceId= (read-only board). */
+  suspend fun taskBoard(workspaceId: String): TaskBoard
+
+  /** B12: GET /remote/api/teams?workspaceId=&archived= (read-only board). */
+  suspend fun teamsBoard(workspaceId: String, archived: Boolean = false): TeamsBoard
+
+  /**
+   * B13: POST /remote/api/approval-summary {sessionId, approvalId, callId?,
+   * consent:true}. Costs tokens host-side; callers must gate on explicit user
+   * consent and never auto-retry. Returns the summary text (<=240 chars).
+   */
+  suspend fun approvalSummary(sessionId: String, approvalId: String, callId: String?): String?
+
+  /** B16: POST /fs/mkdir?path=<parent>&name=<dir>; returns the created path. */
+  suspend fun fsMkdir(parentPath: String, name: String): String
+
+  /** B16: GET /fs/preview?path= text preview (gateway-capped). */
+  suspend fun fsPreview(path: String): FsPreview
+
+  /** B16/B21: GET /fs/file?path= raw bytes (64MiB cap). */
+  suspend fun fsFile(path: String): ByteArray
+
+  /** B17: GET /workbench binding {bound, path, title}. */
+  suspend fun workbench(): WorkbenchBinding
+
+  /** B17: POST /workbench/bind {path}; the gateway validates the directory. */
+  suspend fun workbenchBind(path: String): WorkbenchBinding
+
+  /** B17: POST /workbench/unbind. */
+  suspend fun workbenchUnbind(): WorkbenchBinding
+
+  /** B20: GET /remote/api/insights/cost?sessionId= per-session cost insights. */
+  suspend fun sessionCostInsights(sessionId: String): SessionCostInsights
+
+  /**
+   * B21: GET /remote/api/session-file?sessionId=&attachmentId= raw bytes for a
+   * session attachment (64MiB cap; a leading "sha256:" is stripped).
+   */
+  suspend fun sessionFile(sessionId: String, attachmentId: String): ByteArray
+
+  /**
+   * B23: POST /remote/api/plugins/preflight plan (read-only plan; the
+   * mutating /operations call stays desktop-side). 140s timeout because the
+   * gateway grants this route the long-running budget.
+   */
+  suspend fun pluginsPreflight(
+    action: String,
+    name: String,
+    version: String? = null,
+    revision: String? = null,
+  ): PluginPreflightPlan?
+
+  /** B23: current plugins/state revision token (string or number), or null. */
+  suspend fun pluginsRevision(): String?
 }

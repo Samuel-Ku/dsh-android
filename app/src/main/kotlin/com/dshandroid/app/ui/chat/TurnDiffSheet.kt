@@ -89,6 +89,9 @@ fun TurnDiffSheet(
   onSelectFile: (TurnFileRow) -> Unit,
   onBackToFiles: () -> Unit,
   onDismiss: () -> Unit,
+  onForkFromHere: (() -> Unit)? = null,
+  onAskRevert: (() -> Unit)? = null,
+  actionFeedback: String? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -114,6 +117,30 @@ fun TurnDiffSheet(
           text = errorText,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+      }
+
+      // Decision actions (backlog B19): fork at this turn, or ask the agent
+      // to revert it (the host has no revert RPC — revert-ask is a prompt).
+      if (selectedIndex == null && (onForkFromHere != null || onAskRevert != null)) {
+        Row(
+          Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+          horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+          if (onForkFromHere != null) {
+            TextButton(onClick = onForkFromHere) { Text("Fork from here") }
+          }
+          if (onAskRevert != null) {
+            TextButton(onClick = onAskRevert) { Text("Ask agent to revert") }
+          }
+        }
+      }
+      actionFeedback?.takeIf { it.isNotBlank() }?.let { feedbackText ->
+        Text(
+          text = feedbackText,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
       }

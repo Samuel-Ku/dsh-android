@@ -72,3 +72,34 @@ Priority key: **P1** daily-value/small, **P2** real feature work,
 B1 → B2 → B6 → B14 → B22 → B15 (small wins, one PR each), then
 B3 → B4 → B7 → B9 (medium), then B5+B13+B18 as one attention-inbox slice,
 then B12/B10/B17/B19/B8 as larger feature specs.
+
+## Implementation status (2026-12-14, B3–B25 slice)
+
+Implemented end-to-end (data seam `GatewayApi`/`GatewayClient` + parsers in
+`data/BacklogModels.kt` + VM + sheets), unit-tested (240 tests green):
+
+| ID | Outcome |
+|---|---|
+| B3 | Session export: `exportSession` (GET /api/session.export, 140s, 64MiB cap) → SAF save-as zip from the chat menu. |
+| B4 | Permission presets: `permissionPresets.catalog` RPC + sandbox fallback; gated presets confirm first; switch via `/permission <value>` command (web parity — there is no preset setter RPC). |
+| B5 | Attention inbox home: pending approvals/questions + running, counts, deep-link, other-hosts switch section. |
+| B7 | App update check: GitHub Releases of `Samuel-Ku/dsh-android` (own builds only; gateway `/update.json` not reused), APK download via browser, never auto-install. |
+| B8 | Prompt queue viewer/editor: `session.queueState` snapshot, `session.updateQueue` steer/remove/edit with expectedContent guard, steer-all. |
+| B9 | General feedback form: POST /feedback (bug/suggestion/other, diagnostics/crash-log flags), draft preserved on failure. |
+| B10 | Doctor: `/remote/api/doctor/target`, target picker (loaded plugin / workspace), read-only diagnostic prompt, starts + opens a doctor session, copy-prompt fallback. |
+| B11 | Session notes — **scope correction**: the web `modal-notes` is the release-notes dialog (covered by B7 release notes); the gateway has no session-notes backend, so notes are a **device-local** per-session store (`SessionNotesStore`). |
+| B12 | Task board + teams board (workspace-scoped, read-only, session deep-links). |
+| B13 | Approval AI summary — **shape correction**: POST `/remote/api/approval-summary` per approval (consent-gated, auto-review denials only), not a GET aggregate. |
+| B16 | File browser: POST /fs/mkdir (New folder) + GET /fs/preview sheet with Save via /fs/file. |
+| B17 | Workbench: GET/bind/unbind + client-local profile-scoped reorder (projects/sessions, ↑↓). |
+| B18 | Hosts overview: per-profile probe (reachable/auth/latency/sessions) + switch; pull-to-refresh on sessions; edge-swipe drawer (B24). |
+| B19 | Turn-diff decision actions: Fork from here (fork at seq) + Ask agent to revert (prompt; host has no revert RPC). |
+| B20 | Per-session cost insights (`/remote/api/insights/cost?sessionId=`): session/today/balance/plans/7-day ledger. |
+| B21 | Session-file download: GET /remote/api/session-file "Save original" on attachment images + /fs/file save from preview. |
+| B23 | Plugins preflight diagnostics — **shape correction**: POST `/remote/api/plugins/preflight` returns a plan (`key/blockers/ruleChanges/targets`); read-only display, `/operations` execution stays desktop-side. |
+| B24 | Edge-swipe drawer (left-edge drag → navigation drawer). |
+| B25 | **Blocked upstream**: host outcome vocabulary is `allowed-once/rejected/cancelled/unavailable` only. Client-side guard added (`approvalOutcomeWire` refuses unknown outcomes, incl. any future "always-allow"); no UI offers it until the host protocol grows the outcome. |
+
+Deliberate boundaries unchanged (admin writes desktop-side, GenUI echart
+fallback, i18n long-tail). New strings are EN-only, consistent with the
+existing long-tail.
