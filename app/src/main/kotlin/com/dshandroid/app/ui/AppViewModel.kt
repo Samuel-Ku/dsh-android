@@ -20,11 +20,9 @@ import com.dshandroid.app.data.HandoffPointer
 import com.dshandroid.app.data.contextDetailAction
 import com.dshandroid.app.data.contextTimelineDetailRev
 import com.dshandroid.app.data.MarketItem
-import com.dshandroid.app.data.recentKindSummary
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
 import com.dshandroid.app.data.handoffDeviceLabel
-import com.dshandroid.app.data.security.VaultStatus
 import com.dshandroid.app.data.shouldShowHandoffContinue
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
@@ -45,8 +43,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -287,7 +287,7 @@ data class HostOverviewRow(
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ConfigStore(app)
     private val _state = MutableStateFlow(AppUiState(config = store.load()))
-    val state: StateFlow<AppUiState> = _state.asStateFlow()
+    // `state` is declared after `support` below (combine needs both flows).
 
     private var client: GatewayApi? = null
     private val presetsStore = PresetsStore(app)
@@ -304,6 +304,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
     private val outboxStore = com.dshandroid.app.data.cache.OutboxStore(cacheDir)
     private val sessionNotesStore = com.dshandroid.app.data.cache.SessionNotesStore(cacheDir)
+
+    // Step S2 (VM split): diagnostics/feedback/doctor/boards/cost/plugins/market
+    // live in SupportController; this VM is the facade combining its section
+    // into AppUiState (see plans/next-work-after-1.3.0.md pinned architecture).
+    private val support = SupportController(
+        clientProvider = { client },
+        scope = viewModelScope,
+        appContext = app,
+        cache = cache,
+        opsJournal = opsJournal,
+        profilesStore = profilesStore,
+        store = store,
+        relayStore = relayStore,
+        appVersionProvider = { appVersionName() },
+        diagContextProvider = { supportDiagContext() },
+        onOpenSession = { openSession(it) },
+        onRefreshPendingOps = { refreshPendingOps() },
+        onLoadHostStats = { loadHostStats() },
+    )
+
+    /** Facade state: non-Support sections from [_state] with the Support section overlaid. */
+    val state: StateFlow<AppUiState> = combine(_state, support.state) { rest, sup ->
+        rest.withSupportSection(sup)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _state.value)
+
+    /** Cross-section snapshot for Support diagnostics (config/profiles/realtime/sessions/presets still live here until S4). */
+    private fun supportDiagContext(): SupportDiagContext {
+        val s = _state.value
+        return SupportDiagContext(
+            hasConfig = s.config != null,
+            baseUrl = s.config?.baseUrl,
+            profileName = s.profiles.firstOrNull { it.id == s.activeProfileId }?.name,
+            sessionsCount = s.sessions.size,
+            presetsCount = s.presets.size,
+            currentSessionId = s.currentSessionId,
+            realtimeConnected = s.realtimeConnected,
+            realtimeLastFrameAt = s.realtimeLastFrameAt,
+        )
+    }
+
     private var pendingExportBytes: ByteArray? = null
     private var realtimeJob: Job? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
@@ -1275,142 +1315,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshDiagnostics() {
-        val c = client ?: return
-        val cfg = _state.value.config
-        _state.update { it.copy(diagLoading = true) }
-        viewModelScope.launch {
-            try {
-                val health = runCatching { c.health() }.getOrNull()
-                val probe = runCatching { c.probe() }.getOrNull()
-                val cachedSessions = withContext(Dispatchers.IO) { cache.loadSessions().size }
-                val cachedEvents = withContext(Dispatchers.IO) {
-                    _state.value.currentSessionId?.let { cache.loadEvents(it, 100000).size } ?: 0
-                }
-                val pending = withContext(Dispatchers.IO) { opsJournal.loadActive(System.currentTimeMillis()).size }
-                _state.update {
-                    it.copy(
-                        lastHealth = health, lastProbe = probe,
-                        diagCachedSessions = cachedSessions, diagCachedEvents = cachedEvents,
-                        diagPendingOps = pending, diagLoading = false,
-                        tokenStorageText = tokenStorageText(),
-                    )
-                }
-                if (cfg != null) refreshPendingOps()
-                loadHostStats()
-                loadPlugins()
-                val relayText = runCatching { c.relayAdminStatus() }.getOrNull()
-                    ?.let { com.dshandroid.app.data.parseRelayStatusSummary(it) }
-                val dshText = runCatching { c.dshAdminInfo() }.getOrNull()
-                    ?.let { com.dshandroid.app.data.parseDshAdminSummary(it) }
-                _state.update { it.copy(relayStatusText = relayText, dshAdminText = dshText) }
-                fetchCrashLogs(c)
-                fetchHostGatewayDiagnostics(c)
-            } catch (e: Exception) {
-                _state.update { it.copy(diagLoading = false) }
-            }
-        }
-    }
-
-    /**
-     * Ticket #9: loads GET /crash-logs into diagnostics state (called from
-     * [refreshDiagnostics], i.e. when Diagnostics opens and on Refresh).
-     * Failures land in crashLogsError and clear the loading flag; previous
-     * records are kept so a transient failure does not blank the section.
-     */
-    private suspend fun fetchCrashLogs(c: GatewayApi) {
-        _state.update { it.copy(crashLogsLoading = true, crashLogsError = null) }
-        try {
-            val logs = c.crashLogs()
-            _state.update { it.copy(crashLogs = logs, crashLogsLoading = false, crashLogsError = null) }
-        } catch (e: CancellationException) {
-            _state.update { it.copy(crashLogsLoading = false) }
-            throw e
-        } catch (e: Exception) {
-            _state.update { it.copy(crashLogsLoading = false, crashLogsError = e.message ?: "Crash logs unavailable") }
-        }
-    }
+    // Step S2: diagnostics moved to SupportController (facade delegation).
+    fun refreshDiagnostics() = support.refreshDiagnostics()
 
     /** Standalone crash-logs reload for the diagnostics sheet. */
-    fun loadCrashLogs() {
-        val c = client ?: return
-        viewModelScope.launch { fetchCrashLogs(c) }
-    }
+    fun loadCrashLogs() = support.loadCrashLogs()
 
     /** Ticket #9: posts the clearly-labeled TEST notification and records the outcome for the sheet. */
-    fun sendTestNotification() {
-        val posted = RemoteNotifyService.postTestNotification(getApplication())
-        _state.update {
-            it.copy(
-                diagTestNotificationFeedback = if (posted) {
-                    "Test notification sent — check your notification shade."
-                } else {
-                    "Test notification was not posted — check notification permission and channel settings."
-                }
-            )
-        }
-    }
+    fun sendTestNotification() = support.sendTestNotification()
 
-    /** Combined at-rest state of the three secret stores, for diagnostics (Step 5). */
-    private fun tokenStorageText(): String {
-        val statuses = listOf(
-            runCatching { profilesStore.vaultStatus() }.getOrNull(),
-            runCatching { store.vaultStatus() }.getOrNull(),
-            runCatching { relayStore.vaultStatus() }.getOrNull(),
-        )
-        return when {
-            statuses.any { it == VaultStatus.UNDECRYPTABLE } -> "Keystore (undecryptable — reconnect required)"
-            statuses.any { it == VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP } -> "Keystore (plain backup retained)"
-            statuses.any { it == VaultStatus.KEYSTORE } -> "Keystore"
-            else -> "plain (fallback)"
-        }
-    }
-
-    fun diagnosticsText(): String {
-        val s = _state.value
-        val h = s.lastHealth
-        val p = s.lastProbe
-        val lastFrameAgo = s.realtimeLastFrameAt?.let { ((System.currentTimeMillis() - it) / 1000).toString() + "s ago" } ?: "never"
-        return buildString {
-            appendLine("DSH Android diagnostics — ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
-            appendLine("Gateway: ${s.config?.baseUrl ?: "?"}")
-            appendLine("Profile: ${s.profiles.firstOrNull { it.id == s.activeProfileId }?.name ?: "?"}")
-            appendLine("Gateway version: ${h?.version ?: "?"}")
-            appendLine("Status: ${h?.status ?: "?"} (upstreamOk=${h?.upstreamOk})")
-            appendLine("Events mux connected: ${h?.muxConnected} / host connected: ${h?.hostConnected}")
-            appendLine("Operations receipts supported: ${h?.operationsSupported}")
-            appendLine("Probe: reachable=${p?.reachable} authOk=${p?.authOk} latencyMs=${p?.latencyMs}")
-            appendLine("Realtime: connected=${s.realtimeConnected} lastFrame=$lastFrameAgo")
-            appendLine("Sessions: ${s.sessions.size} (cached=${s.diagCachedSessions})")
-            appendLine("Current session cached events: ${s.diagCachedEvents}")
-            appendLine("Pending operations: ${s.diagPendingOps}")
-            appendLine("Presets: ${s.presets.size}")
-            appendLine("Relay: ${s.relayStatusText ?: "?"}")
-            appendLine("DSH host: ${s.dshAdminText ?: "?"}")
-            appendLine("Plugins: ${s.plugins.size} (${s.plugins.count { it.enabled }} enabled)")
-            appendLine("Token storage: ${tokenStorageText()}")
-            appendLine("Crash logs: ${s.crashLogs?.records?.size ?: "?"}")
-            s.crashLogsError?.let { appendLine("Crash logs error: $it") }
-            s.crashLogs?.recovery?.let { appendLine("Crash recovery: enabled=${it.enabled} supervised=${it.supervised} supervisorPid=${it.supervisorPid}") }
-            s.crashLogs?.records?.forEach { entry ->
-                appendLine(
-                    "  ${entry.component}/${entry.kind} at=${entry.at} code=${entry.code ?: "—"} error=${entry.errorName ?: "—"} " +
-                        "signal=${entry.signal ?: "—"} exit=${entry.exitCode ?: "—"} attempt=${entry.attempt ?: "—"} " +
-                        "frames=${entry.frames.joinToString(",") { frame -> "${frame.file}:${frame.line}:${frame.column}" }}"
-                )
-            }
-            s.hostDescribeError?.let { appendLine("Host describe error: $it") }
-            s.hostDescribe?.let { host ->
-                appendLine("Host: version=${host.version ?: "?"} cwd=${host.cwd ?: "?"} attachedSessions=${host.attachedSessions ?: "?"} home=${host.home ?: "?"} canOpenPath=${host.canOpenPath} metadataOnly=${host.metadataOnly}")
-            }
-            s.gatewayDiagnosticsError?.let { appendLine("Gateway diagnostics error: $it") }
-            s.gatewayDiagnostics?.let { diag ->
-                appendLine("Gateway (/diagnostics): version=${diag.gatewayVersion ?: "?"} protocol=${diag.gatewayProtocol ?: "?"} platform=${diag.gatewayPlatform ?: "?"} node=${diag.gatewayNode ?: "?"} upstream=${diag.upstreamFlavor ?: "?"}")
-                appendLine("Gateway events: mux connected=${diag.muxConnected} reconnects=${diag.muxReconnects} host connected=${diag.hostConnected} reconnects=${diag.hostReconnects}")
-                diag.recentKindSummary()?.let { appendLine("Gateway recent events: $it") }
-            }
-        }
-    }
+    fun diagnosticsText(): String = support.diagnosticsText()
 
     // ---------- LAN discovery / pairing ----------
 
@@ -1818,13 +1732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadPlugins() {
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { c.pluginsState() }
-                .onSuccess { _state.update { s -> s.copy(plugins = it) } }
-        }
-    }
+    fun loadPlugins() = support.loadPlugins()
 
     // ---------- backlog B3-B25 ----------
 
@@ -2046,53 +1954,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         contact: String,
         includeDiagnostics: Boolean,
         includeCrashLogs: Boolean,
-    ) {
-        val c = client ?: return
-        val body = runCatching {
-            com.dshandroid.app.data.buildFeedbackBody(
-                type = type,
-                message = message,
-                contact = contact,
-                appVersion = appVersionName(),
-                includeDiagnostics = includeDiagnostics,
-                includeCrashLogs = includeCrashLogs,
-            )
-        }.getOrElse { e ->
-            _state.update { it.copy(feedbackResult = e.message ?: "Invalid feedback") }
-            return
-        }
-        _state.update { it.copy(feedbackSending = true, feedbackResult = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.submitFeedback(body) } }
-                .onSuccess { _state.update { it.copy(feedbackSending = false, feedbackResult = "Feedback sent. Thank you!") } }
-                .onFailure { e ->
-                    _state.update {
-                        it.copy(
-                            feedbackSending = false,
-                            feedbackResult = (e.message ?: "Feedback failed") + " — your text is preserved; you can retry.",
-                        )
-                    }
-                }
-        }
-    }
+    ) = support.submitFeedback(type, message, contact, includeDiagnostics, includeCrashLogs)
 
-    fun clearFeedbackResult() = _state.update { it.copy(feedbackResult = null) }
+    fun clearFeedbackResult() = support.clearFeedbackResult()
 
     /** B10: loads the doctor target (plugin path + registered workspaces). */
-    fun loadDoctorTarget() {
-        val c = client ?: return
-        _state.update { it.copy(doctorLoading = true, doctorError = null) }
-        viewModelScope.launch {
-            val target = runCatching { withContext(Dispatchers.IO) { c.doctorTarget() } }.getOrNull()
-            _state.update {
-                it.copy(
-                    doctorLoading = false,
-                    doctorTarget = target,
-                    doctorError = if (target == null) "Doctor target unavailable on this host — the prompt can still be copied." else null,
-                )
-            }
-        }
-    }
+    fun loadDoctorTarget() = support.loadDoctorTarget()
 
     /**
      * B10: starts a read-only doctor session: creates a fresh session in the
@@ -2101,88 +1968,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * fails, the session is still opened and [doctorPromptText] holds the
      * prompt for manual send (web parity).
      */
-    fun startDoctorSession(symptom: String, workspaceId: String?, cwd: String?, includeDiagnostics: Boolean) {
-        val c = client ?: return
-        val target = _state.value.doctorTarget
-        val targetLabel = when {
-            workspaceId != null -> target?.workspaces?.firstOrNull { it.workspaceId == workspaceId }
-                ?.let { "Diagnose in workspace ${it.title.ifBlank { it.path }} (${it.path})." }
-            cwd != null -> "Diagnose the currently loaded dsh-remote-plugin at $cwd."
-            else -> null
-        }
-        val promptText = com.dshandroid.app.data.buildDoctorPrompt(
-            symptom = symptom,
-            environmentLines = listOf(
-                "DSH Android ${appVersionName()}",
-                "Gateway: ${_state.value.config?.baseUrl ?: "?"}",
-                "Gateway version: ${_state.value.lastHealth?.version ?: "?"}",
-                "Realtime: ${if (_state.value.realtimeConnected) "connected" else "disconnected"}",
-            ),
-            targetLabel = targetLabel,
-            diagnosticsText = if (includeDiagnostics) diagnosticsText() else null,
-        )
-        _state.update { it.copy(doctorStarting = true, doctorError = null) }
-        viewModelScope.launch {
-            var createdId: String? = null
-            try {
-                createdId = withContext(Dispatchers.IO) { c.createSession(workspaceId = workspaceId, cwd = cwd) }
-                withContext(Dispatchers.IO) {
-                    c.prompt(createdId!!, listOf(ContentBlock.Text(promptText)), mode = "queue")
-                }
-                _state.update { it.copy(doctorStarting = false) }
-                openSession(createdId)
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        doctorStarting = false,
-                        doctorError = if (createdId != null) {
-                            "Doctor session created but the prompt was not sent — it is kept in the sheet for copying."
-                        } else {
-                            e.message ?: "Could not start the doctor session"
-                        },
-                    )
-                }
-                if (createdId != null) openSession(createdId)
-            }
-        }
-    }
+    fun startDoctorSession(symptom: String, workspaceId: String?, cwd: String?, includeDiagnostics: Boolean) =
+        support.startDoctorSession(symptom, workspaceId, cwd, includeDiagnostics)
 
     /** Diagnostic prompt text for copy/manual-send fallback (B10). */
-    fun doctorPromptText(): String = com.dshandroid.app.data.buildDoctorPrompt(
-        symptom = "",
-        environmentLines = listOf("DSH Android ${appVersionName()}"),
-        targetLabel = null,
-        diagnosticsText = diagnosticsText(),
-    )
+    fun doctorPromptText(): String = support.doctorPromptText()
 
     /** B12: loads the task board + teams for one workspace (read-only). */
-    fun loadBoards(workspaceId: String) {
-        val c = client ?: return
-        _state.update { it.copy(tasksLoading = true, tasksError = null) }
-        viewModelScope.launch {
-            val boardResult = runCatching { withContext(Dispatchers.IO) { c.taskBoard(workspaceId) } }
-            val teamsResult = runCatching { withContext(Dispatchers.IO) { c.teamsBoard(workspaceId) } }
-            val board = boardResult.getOrNull()
-            val teams = teamsResult.getOrNull()
-            val failureDetail = boardResult.exceptionOrNull()?.message
-                ?: teamsResult.exceptionOrNull()?.message
-            _state.update {
-                it.copy(
-                    tasksLoading = false,
-                    taskBoard = board,
-                    teamsBoard = teams,
-                    tasksError = when {
-                        board == null && teams == null ->
-                            "Boards unavailable on this host." +
-                                (failureDetail?.let { " ($it)" } ?: "")
-                        board != null && !board.available && teams != null && !teams.available ->
-                            "No compatible board service on this host (check plugin diagnostics)."
-                        else -> null
-                    },
-                )
-            }
-        }
-    }
+    fun loadBoards(workspaceId: String) = support.loadBoards(workspaceId)
 
     /** B16: creates a folder in the current browser directory and reloads it. */
     fun createBrowserFolder(name: String) {
@@ -2340,17 +2133,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearTurnDiffActionFeedback() = _state.update { it.copy(turnDiffActionFeedback = null) }
 
     /** B20: loads per-session cost insights for the open session. */
-    fun loadSessionCost(sessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(costLoading = true, costError = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.sessionCostInsights(sessionId) } }
-                .onSuccess { cost -> _state.update { it.copy(sessionCost = cost, costLoading = false) } }
-                .onFailure { e ->
-                    _state.update { it.copy(costLoading = false, costError = e.message ?: "Cost insights unavailable") }
-                }
-        }
-    }
+    fun loadSessionCost(sessionId: String) = support.loadSessionCost(sessionId)
 
     /** B18: probes every saved profile (health/auth/session count) for the overview. */
     fun loadHostsOverview() {
@@ -2428,31 +2211,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** B23: runs the read-only plugins preflight plan for one installed plugin. */
-    fun runPluginsPreflight(action: String, name: String, version: String? = null) {
-        val c = client ?: return
-        _state.update { it.copy(preflightLoading = true, preflightError = null, pluginsPreflightPlan = null) }
-        viewModelScope.launch {
-            try {
-                val revision = runCatching { withContext(Dispatchers.IO) { c.pluginsRevision() } }.getOrNull()
-                val plan = withContext(Dispatchers.IO) { c.pluginsPreflight(action, name, version, revision) }
-                _state.update {
-                    it.copy(
-                        preflightLoading = false,
-                        pluginsPreflightPlan = plan,
-                        preflightError = if (plan == null) "Host returned no preflight plan." else null,
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(preflightLoading = false, preflightError = e.message ?: "Preflight failed")
-                }
-            }
-        }
-    }
+    fun runPluginsPreflight(action: String, name: String, version: String? = null) =
+        support.runPluginsPreflight(action, name, version)
 
-    fun clearPreflight() {
-        _state.update { it.copy(pluginsPreflightPlan = null, preflightError = null) }
-    }
+    fun clearPreflight() = support.clearPreflight()
 
     /** B11: loads the device-local note for a session. */
     fun loadSessionNote(sessionId: String) {
@@ -2478,151 +2240,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- spec #20 ticket 17: plugin market + host/gateway diagnostics ----------
-
-    /**
-     * #17: loads host.describe + gateway /diagnostics into diagnostics state
-     * (called from [refreshDiagnostics]). Each source fails independently
-     * into its own error field; previous values are kept on failure so a
-     * transient error does not blank the section.
-     */
-    private suspend fun fetchHostGatewayDiagnostics(c: GatewayApi) {
-        _state.update { it.copy(hostGatewayLoading = true, hostDescribeError = null, gatewayDiagnosticsError = null) }
-        try {
-            val host = try {
-                c.hostDescribe()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(hostDescribeError = e.message ?: "Host info unavailable") }
-                null
-            }
-            val diag = try {
-                c.gatewayDiagnostics()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(gatewayDiagnosticsError = e.message ?: "Gateway diagnostics unavailable") }
-                null
-            }
-            _state.update {
-                it.copy(
-                    hostDescribe = host ?: it.hostDescribe,
-                    gatewayDiagnostics = diag ?: it.gatewayDiagnostics,
-                    hostGatewayLoading = false,
-                    hostDescribeError = if (host == null) it.hostDescribeError ?: "Host info unavailable" else null,
-                    gatewayDiagnosticsError = if (diag == null) it.gatewayDiagnosticsError ?: "Gateway diagnostics unavailable" else null,
-                )
-            }
-        } catch (e: CancellationException) {
-            _state.update { it.copy(hostGatewayLoading = false) }
-            throw e
-        }
-    }
+    // Step S2: bodies live in SupportController; facade delegations below.
 
     /** #17: standalone host/gateway diagnostics reload for the sheet. */
-    fun loadHostGatewayDiagnostics() {
-        val c = client ?: return
-        viewModelScope.launch { fetchHostGatewayDiagnostics(c) }
-    }
+    fun loadHostGatewayDiagnostics() = support.loadHostGatewayDiagnostics()
 
     /**
      * #17: loads the read-only plugin market, mirroring the web client's
-     * search flow: fetch indexes, pick the requested/current/first usable
-     * one, then fetch one page. [sort] null means auto (relevance with a
-     * query, index order otherwise, as on the web); the wire stays a plain
-     * string via [com.dshandroid.app.data.MarketSort.wire]. A page fetched while
-     * browsing keeps the previous `fetchedAt` cursor unless the search,
-     * index, category, or sort changed (callers pass offset 0 then).
-     * Failures land in marketError and keep the previous list visible.
+     * search flow (see SupportController.loadPluginMarket for the full doc).
+     * Default parameters read the current Support section, as before.
      */
     fun loadPluginMarket(
-        query: String = _state.value.marketQuery,
-        indexUrl: String? = _state.value.marketIndexUrl,
-        category: String? = _state.value.marketCategory,
-        sort: com.dshandroid.app.data.MarketSort? = _state.value.marketSort,
+        query: String = support.state.value.marketQuery,
+        indexUrl: String? = support.state.value.marketIndexUrl,
+        category: String? = support.state.value.marketCategory,
+        sort: com.dshandroid.app.data.MarketSort? = support.state.value.marketSort,
         offset: Int = 0,
         forceRefresh: Boolean = false,
-    ) {
-        val c = client ?: return
-        val searching = offset == 0
-        val previous = _state.value
-        val changedSearch = searching && (
-            query != previous.marketQuery || indexUrl != previous.marketIndexUrl ||
-                category != previous.marketCategory || sort != previous.marketSort
-            )
-        _state.update {
-            it.copy(
-                marketLoading = true, marketError = null,
-                marketQuery = query, marketCategory = category, marketSort = sort,
-                marketOffset = offset,
-                marketFetchedAt = if (changedSearch) null else it.marketFetchedAt,
-            )
-        }
-        viewModelScope.launch {
-            try {
-                val indexes = withContext(Dispatchers.IO) { c.pluginMarketIndexes() }
-                if (!indexes.available) {
-                    _state.update {
-                        it.copy(
-                            marketIndexes = indexes, marketLoading = false,
-                            marketItems = emptyList(), marketCategories = emptyList(),
-                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
-                        )
-                    }
-                    return@launch
-                }
-                val usable = indexes.indexes.filter { it.code == null }
-                val chosen = usable.firstOrNull { it.url == indexUrl }
-                    ?: usable.firstOrNull { it.url == _state.value.marketIndexUrl }
-                    ?: usable.firstOrNull()
-                if (chosen == null) {
-                    _state.update {
-                        it.copy(
-                            marketIndexes = indexes, marketLoading = false,
-                            marketItems = emptyList(), marketCategories = emptyList(),
-                            marketNextOffset = null, marketIndexUrl = null, marketIndexTitle = null,
-                        )
-                    }
-                    return@launch
-                }
-                val effectiveSort = (sort
-                    ?: if (query.isNotBlank()) com.dshandroid.app.data.MarketSort.RELEVANCE else com.dshandroid.app.data.MarketSort.INDEX).wire
-                val page = withContext(Dispatchers.IO) {
-                    c.pluginMarket(
-                        indexUrl = chosen.url,
-                        query = query,
-                        category = category,
-                        sort = effectiveSort,
-                        offset = offset,
-                        fetchedAt = if (changedSearch) null else _state.value.marketFetchedAt,
-                        forceRefresh = forceRefresh,
-                    )
-                }
-                _state.update {
-                    it.copy(
-                        marketIndexes = indexes,
-                        marketIndexUrl = chosen.url,
-                        marketIndexTitle = page.indexTitle ?: chosen.title ?: chosen.url,
-                        marketItems = page.items,
-                        marketCategories = page.categories,
-                        marketNextOffset = page.nextOffset,
-                        marketFetchedAt = page.fetchedAt ?: it.marketFetchedAt,
-                        marketLoading = false,
-                        marketError = if (!page.available) {
-                            "Plugin market unavailable${page.code?.let { code -> " ($code)" } ?: ""}."
-                        } else {
-                            null
-                        },
-                    )
-                }
-            } catch (e: CancellationException) {
-                _state.update { it.copy(marketLoading = false) }
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(marketLoading = false, marketError = e.message ?: "Plugin market unavailable") }
-            }
-        }
-    }
+    ) = support.loadPluginMarket(query, indexUrl, category, sort, offset, forceRefresh)
 
     // ---------- spec #20 ticket 15: model settings (read-only) ----------
 
@@ -2873,62 +2508,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** #17: opens one market row's details (read-only); clears any stale README. */
-    fun openPluginDetails(item: MarketItem) = openPluginDetails(item.name, item.version)
+    fun openPluginDetails(item: MarketItem) = support.openPluginDetails(item)
 
     /** #17: opens plugin details by package name/version (read-only). */
-    fun openPluginDetails(name: String, version: String? = null) {
-        val c = client ?: return
-        _state.update {
-            it.copy(
-                pluginDetailsLoading = true, pluginDetailsError = null, pluginDetails = null,
-                pluginReadme = null, pluginReadmeError = null, pluginReadmeLoading = false,
-            )
-        }
-        viewModelScope.launch {
-            try {
-                val details = withContext(Dispatchers.IO) { c.pluginDetails(name, version) }
-                _state.update {
-                    it.copy(
-                        pluginDetailsLoading = false,
-                        pluginDetails = details,
-                        pluginDetailsError = if (details == null) "Plugin details unavailable." else null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                _state.update { it.copy(pluginDetailsLoading = false) }
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(pluginDetailsLoading = false, pluginDetailsError = e.message ?: "Plugin details unavailable") }
-            }
-        }
-    }
+    fun openPluginDetails(name: String, version: String? = null) = support.openPluginDetails(name, version)
 
     /** #17: loads one plugin's README as plain text (display only, never executed). */
-    fun loadPluginReadme(name: String) {
-        val c = client ?: return
-        _state.update { it.copy(pluginReadmeLoading = true, pluginReadmeError = null, pluginReadme = null) }
-        viewModelScope.launch {
-            try {
-                val readme = withContext(Dispatchers.IO) { c.pluginReadme(name) }
-                _state.update { it.copy(pluginReadmeLoading = false, pluginReadme = readme) }
-            } catch (e: CancellationException) {
-                _state.update { it.copy(pluginReadmeLoading = false) }
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(pluginReadmeLoading = false, pluginReadmeError = e.message ?: "README unavailable") }
-            }
-        }
-    }
+    fun loadPluginReadme(name: String) = support.loadPluginReadme(name)
 
     /** #17: leaves the details view, dropping details/README state. */
-    fun closePluginDetail() {
-        _state.update {
-            it.copy(
-                pluginDetails = null, pluginDetailsLoading = false, pluginDetailsError = null,
-                pluginReadme = null, pluginReadmeLoading = false, pluginReadmeError = null,
-            )
-        }
-    }
+    fun closePluginDetail() = support.closePluginDetail()
 
     /** Clears @ suggestions when the @ token closes (composer text moved on). */
     fun clearAtMentions() {
