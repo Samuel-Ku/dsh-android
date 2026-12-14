@@ -266,7 +266,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             pendingCounts = pendingBySession,
         )
     }
-    LaunchedEffect(Unit) { vm.refreshWorkspaces() }
+    LaunchedEffect(Unit) { vm.refreshWorkspaces(); vm.loadHandoffContinue() }
     LaunchedEffect(query) { vm.searchHost(query) }
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -395,6 +395,31 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             }
             if (state.sessionsError != null) {
                 Text(state.sessionsError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            // spec #20 ticket 18: handoff continue card (foreign-device pointer only, VM-filtered)
+            state.handoffContinue?.let { pointer ->
+                val title = pointer.title.ifBlank {
+                    state.sessions.firstOrNull { it.sessionId == pointer.sessionId }?.title.orEmpty()
+                }.ifBlank { "Untitled session" }
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clickable { vm.openSession(pointer.sessionId) },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_continue, title),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                        )
+                        if (pointer.device.isNotBlank()) {
+                            Text(
+                                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.handoff_opened_on, pointer.device),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
             if (state.sessions.isNotEmpty()) {
                 OutlinedTextField(

@@ -377,6 +377,28 @@ interface GatewayApi {
    */
   suspend fun credentialsDescribe(refs: List<String>): Map<String, Boolean>
 
+  // -- spec #20 ticket 18 -----------------------------------------------------
+
+  /**
+   * GET /handoff cross-device continue pointer, or null when none is stored
+   * (the gateway already returns null for pointers older than 7 days).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun handoff(): HandoffPointer?
+
+  /**
+   * PUT /handoff {sessionId,title,device,clientId} — write the continue
+   * pointer when *leaving* a session (reference semantics, not on open).
+   * Best-effort by design: callers must swallow failures silently.
+   */
+  suspend fun putHandoff(sessionId: String, title: String, device: String, clientId: String)
+
+  /**
+   * POST /api/dsh-context/detail {sessionId} -> {rev, head, events}, or null
+   * when the host shape is unusable. HTTP failures throw [GatewayException].
+   */
+  suspend fun contextDetail(sessionId: String): ContextDetail?
+
   // -- spec #20 ticket 13 -------------------------------------------------------
 
   /**

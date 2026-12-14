@@ -14,8 +14,15 @@ import com.dshandroid.app.data.cache.ApprovalRecord
 import com.dshandroid.app.data.cache.SessionCache
 import com.dshandroid.app.data.GatewayClient
 import com.dshandroid.app.data.QuestionAnswer
+import com.dshandroid.app.data.ContextDetail
+import com.dshandroid.app.data.ContextDetailAction
+import com.dshandroid.app.data.HandoffPointer
+import com.dshandroid.app.data.contextDetailAction
+import com.dshandroid.app.data.contextTimelineDetailRev
 import com.dshandroid.app.data.goalRefId
 import com.dshandroid.app.data.goalRefRevision
+import com.dshandroid.app.data.handoffDeviceLabel
+import com.dshandroid.app.data.shouldShowHandoffContinue
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.SessionSummary
@@ -206,6 +213,13 @@ data class AppUiState(
     val modelSettingsLoading: Boolean = false,
     val modelSettingsError: String? = null,
 
+    // spec #20 ticket 18: handoff continue pointer + context detail sheet
+    val handoffContinue: HandoffPointer? = null,
+    val contextDetail: ContextDetail? = null,
+    val contextDetailSessionId: String? = null,
+    val contextDetailLoading: Boolean = false,
+    val contextDetailError: String? = null,
+    val contextDetailStale: Boolean = false,
     // spec #20 ticket 13: host-backed @ resolution (composer)
     val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
     val atMentionQuery: String? = null,
@@ -619,6 +633,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeSession() {
+        // spec #20 ticket 18: leaving a session writes the handoff pointer
+        // (reference semantics — PUT on leave, not on open). Silent best-effort.
+        val leavingId = _state.value.currentSessionId
+        val leavingTitle = _state.value.currentTitle.ifBlank {
+            _state.value.sessions.firstOrNull { it.sessionId == leavingId }?.title.orEmpty()
+        }
+        if (!leavingId.isNullOrBlank()) putHandoffOnLeave(leavingId, leavingTitle)
         _state.update { it.copy(currentSessionId = null, events = emptyList(), liveReasoning = emptyList()) }
     }
 
@@ -2428,6 +2449,101 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- spec #20 ticket 18: handoff + context detail ----------
+
+    private fun handoffDevice(): String = handoffDeviceLabel(android.os.Build.MODEL)
+
+    /** GET /handoff on sessions home; the pointer is shown only when fresh and from another device. Silent everywhere. */
+    fun loadHandoffContinue() {
+        val c = client ?: return
+        viewModelScope.launch {
+            try {
+                val pointer = withContext(Dispatchers.IO) { c.handoff() }
+                val show = shouldShowHandoffContinue(pointer, handoffDevice(), System.currentTimeMillis())
+                _state.update { it.copy(handoffContinue = if (show) pointer else null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(handoffContinue = null) }
+            }
+        }
+    }
+
+    /** PUT /handoff when leaving a session (closeSession hook). Silent best-effort. */
+    private fun putHandoffOnLeave(sessionId: String, title: String) {
+        val c = client ?: return
+        val device = handoffDevice()
+        val clientId = _state.value.config?.clientId.orEmpty()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.putHandoff(sessionId, title, device, clientId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort pointer: failures are silent by design.
+            }
+        }
+    }
+
+    /**
+     * POST /api/dsh-context/detail for the sheet, with revision compatibility
+     * against the projection head: mismatch refetches exactly once, a still-
+     * mismatched detail lands with [AppUiState.contextDetailStale] set.
+     */
+    fun loadContextDetail(sessionId: String) {
+        val c = client ?: return
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = sessionId,
+                contextDetailLoading = true, contextDetailError = null, contextDetailStale = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val first = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                if (first == null) {
+                    _state.update { s ->
+                        if (s.contextDetailSessionId == sessionId) s.copy(
+                            contextDetailLoading = false,
+                            contextDetailError = "Context detail unavailable for this session.",
+                        ) else s
+                    }
+                    return@launch
+                }
+                var detail = first
+                var stale = false
+                val firstAction = contextDetailAction(
+                    _state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
+                )
+                if (firstAction == ContextDetailAction.REFETCH_ONCE) {
+                    val second = withContext(Dispatchers.IO) { c.contextDetail(sessionId) }
+                    if (second == null) {
+                        stale = true
+                    } else {
+                        detail = second
+                        stale = contextDetailAction(
+                            _state.value.projections.contextTimelineDetailRev(), second.rev, alreadyRefetched = true,
+                        ) == ContextDetailAction.ACCEPT_STALE
+                    }
+                }
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetail = detail, contextDetailStale = stale, contextDetailLoading = false,
+                    ) else s
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { s ->
+                    if (s.contextDetailSessionId == sessionId) s.copy(
+                        contextDetailLoading = false,
+                        contextDetailError = e.message ?: "Context detail unavailable",
+                    ) else s
+                }
+            }
+        }
+    }
+
     // ---------- spec #20 ticket 13: composer @ resolution ----------
 
     private var atMentionJob: Job? = null
@@ -2492,6 +2608,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Superseded by a newer query (or the @ token closed): the
                 // newer call owns the state now, nothing to apply.
             }
+        }
+    }
+
+    fun clearContextDetail() {
+        _state.update {
+            it.copy(
+                contextDetail = null, contextDetailSessionId = null, contextDetailLoading = false,
+                contextDetailError = null, contextDetailStale = false,
+            )
         }
     }
 

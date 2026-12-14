@@ -1005,6 +1005,59 @@ class GatewayClient(
     return parseCredentialsDescribe(rpc("credentials.describe", credentialsDescribePayload(clean)))
   }
 
+  // -- spec #20 ticket 18: handoff + context detail --------------------------
+
+  override suspend fun handoff(): HandoffPointer? {
+    val (status, body) = httpGet("$base/handoff", timeoutMs = 15_000)
+    if (status !in 200..299) throw httpError("handoff", status, body)
+    val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
+      ?: throw GatewayException(code = "bad-handoff-response", httpStatus = status, message = "Invalid handoff response")
+    return parseHandoff(parsed)
+  }
+
+  override suspend fun putHandoff(sessionId: String, title: String, device: String, clientId: String) {
+    if (sessionId.isBlank()) return
+    val body = buildJsonObject {
+      put("sessionId", sessionId.trim().take(128))
+      put("title", title.trim().take(200))
+      put("device", device.trim().take(80))
+      put("clientId", clientId.trim().take(96))
+    }
+    val (status, respBody) = httpPutJson("$base/handoff", body, timeoutMs = 15_000)
+    if (status !in 200..299) throw httpError("handoff put", status, respBody)
+  }
+
+  override suspend fun contextDetail(sessionId: String): ContextDetail? {
+    val body = buildJsonObject { put("sessionId", sessionId) }
+    val (status, respBody) = httpPostJson("$base/api/dsh-context/detail", body, timeoutMs = 30_000)
+    if (status !in 200..299) throw httpError("context detail", status, respBody)
+    val parsed = runCatching { json.parseToJsonElement(respBody) }.getOrNull() ?: return null
+    val obj = parsed as? JsonObject ?: return null
+    if (obj.bool("ok") == false) {
+      throw GatewayException(
+        code = obj.str("code") ?: obj.str("error"),
+        httpStatus = status,
+        message = obj.str("error") ?: obj.str("code") ?: "context detail rejected",
+      )
+    }
+    return parseContextDetail(parsed)
+  }
+
+  /** PUT variant of [httpPostJson] (handoff writes use PUT, not POST). */
+  private suspend fun httpPutJson(
+    url: String,
+    body: JsonObject,
+    timeoutMs: Long,
+  ): Pair<Int, String> {
+    val headers = authHeaders(token, clientId, json = true)
+    val request = Request.Builder()
+      .url(url)
+      .headers(headers)
+      .put(body.toString().toRequestBody("application/json".toMediaType()))
+      .build()
+    return executeCall(request, timeoutMs)
+  }
+
   // -- spec #20 ticket 13: composer @ resolution -------------------------------
 
   override suspend fun fileReferences(sessionId: String, query: String): List<AtFileReference> =

@@ -51,4 +51,8 @@
     <string name="models_providers_btn">Models &amp; providers…</string>
     <string name="admin_relay_status">Relay status</string>
     <string name="admin_dsh_info">DSH host</string>
+    <string name="handoff_continue">Continue: %1$s</string>
+    <string name="handoff_opened_on">Opened on %1$s</string>
+    <string name="sheet_context_details">Context details</string>
+    <string name="context_detail_stale">This detail may be stale — the session context changed while loading. Refresh to retry.</string>
 </resources>
