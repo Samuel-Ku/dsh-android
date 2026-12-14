@@ -521,3 +521,17 @@ S9–S15 між собою паралельні лише в непересічн
   test notification, Doctor, Feedback render, Boards/Cost (host unavailable
   тексти), Preflight sheet+list — PASS; Run preflight: хост 409 read-only
   (curl-підтверджено), error-банер не захоплено скролом шита — частково.
+- 2026-12-14: S3a ChatController (транспорт) (`refactor/vm-chat-transport`):
+  history/open/close/older/compaction, models+presets+slash, send+command
+  poll, attachments/outbox, browser, export, session note, legacy reasoning,
+  onFrame chat-частина — у ChatController (StateFlow<ChatSection>, facade
+  combine у ланцюжку Support+Chat; `commandPollJob`/`legacyReasoning`
+  переїхали; pending approvals/questions ingestion — сюди, рішення — S3b;
+  HostChanged лишається у facade). Перші VM-рівневі тести репо:
+  ChatControllerTest на Proxy-fake GatewayApi (history merge, approval/
+  question frame transitions, send→command poll outcome) — 3/3 PASS, весь
+  suite 378 PASS, lint PASS (локально). Відхилення: PresetsStore (Context-
+  bound) і Context замінено провайдер-лямбдами в депах контролера —
+  тестованості без Android runtime. Phone-smoke ВІДКЛАДЕНО: dragonborn
+  недоступний під час сесії, локальний debug-ключ несумісний із телефонним
+  інсталом без втрати даних.

@@ -298,7 +298,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var opsExecutor: com.dshandroid.app.data.OperationsExecutor? = null
     private val notifyPrefsStore = com.dshandroid.app.data.cache.NotifyPrefsStore(cacheDir)
     private val composerPrefsStore = com.dshandroid.app.data.cache.ComposerPrefsStore(cacheDir)
-    private var commandPollJob: Job? = null
     private val peakStore = com.dshandroid.app.data.cache.PeakScheduleStore(cacheDir)
     private val profilesStore = com.dshandroid.app.data.cache.ProfilesStore(cacheDir)
     private val relayStore = com.dshandroid.app.data.cache.RelayStore(cacheDir)
@@ -324,9 +323,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onLoadHostStats = { loadHostStats() },
     )
 
-    /** Facade state: non-Support sections from [_state] with the Support section overlaid. */
-    val state: StateFlow<AppUiState> = combine(_state, support.state) { rest, sup ->
-        rest.withSupportSection(sup)
+    // Step S3a (VM split): chat transport lives in ChatController; the facade
+    // combines its section alongside Support (decisions follow in S3b).
+    private val chat = ChatController(
+        clientProvider = { client },
+        scope = viewModelScope,
+        contextProvider = { app },
+        cache = cache,
+        presetsLoader = { presetsStore.load() },
+        presetsSaver = { presetsStore.add(it) },
+        presetsDeleter = { presetsStore.delete(it) },
+        outboxStore = outboxStore,
+        sessionNotesStore = sessionNotesStore,
+        opsExecutorProvider = { opsExecutor },
+        sessionSeedProvider = { sessionId ->
+            _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.let { s ->
+                ChatSessionSeed(title = s.title, cwd = s.cwd, projections = s.projections)
+            }
+        },
+        onLeaveSession = { sessionId, title -> putHandoffOnLeave(sessionId, title) },
+        onRefreshSessions = { refreshSessions() },
+        onRefreshPendingOps = { refreshPendingOps() },
+    )
+
+    /** Facade state: non-controller sections from [_state] with Support and Chat sections overlaid. */
+    val state: StateFlow<AppUiState> = combine(_state, support.state, chat.state) { rest, sup, cht ->
+        rest.withSupportSection(sup).withChatSection(cht)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, _state.value)
 
     /** Cross-section snapshot for Support diagnostics (config/profiles/realtime/sessions/presets still live here until S4). */
@@ -338,16 +360,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             profileName = s.profiles.firstOrNull { it.id == s.activeProfileId }?.name,
             sessionsCount = s.sessions.size,
             presetsCount = s.presets.size,
-            currentSessionId = s.currentSessionId,
+            currentSessionId = chat.state.value.currentSessionId,
             realtimeConnected = s.realtimeConnected,
             realtimeLastFrameAt = s.realtimeLastFrameAt,
         )
     }
 
-    private var pendingExportBytes: ByteArray? = null
     private var realtimeJob: Job? = null
-    // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
-    private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
 
     init {
         _state.update {
@@ -542,339 +561,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { c.cancelSession(sessionId) } }
     }
 
-    fun loadModels(sessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(modelsLoading = true, modelsError = null) }
-        viewModelScope.launch {
-            runCatching { c.listModels(sessionId) }
-                .onSuccess { raw ->
-                    _state.update { s -> s.copy(modelsJson = raw, parsedModels = parseModelsPayload(raw), modelsLoading = false) }
-                }
-                .onFailure { e -> _state.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Models unavailable") } }
-        }
-    }
+    // Step S3a: chat transport moved to ChatController (facade delegations).
+    fun loadModels(sessionId: String) = chat.loadModels(sessionId)
 
-    fun selectModel(sessionId: String, option: ModelOption, effort: String?) {
-        val c = client ?: return
-        _state.update { it.copy(modelsLoading = true, modelsError = null) }
-        viewModelScope.launch {
-            try {
-                val selection = kotlinx.serialization.json.buildJsonObject {
-                    put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId))
-                    option.provider?.let { put("provider", kotlinx.serialization.json.JsonPrimitive(it)) }
-                    put("model", kotlinx.serialization.json.JsonPrimitive(option.id))
-                    effort?.let { put("reasoningEffort", kotlinx.serialization.json.JsonPrimitive(it)) }
-                }
-                c.selectModel(sessionId, selection)
-                loadModels(sessionId)
-            } catch (e: Exception) {
-                _state.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Switch failed") }
-            }
-        }
-    }
+    fun selectModel(sessionId: String, option: ModelOption, effort: String?) =
+        chat.selectModel(sessionId, option, effort)
 
     // ---------- presets / slash catalog / file browser ----------
 
-    fun loadPresets() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = presetsStore.load()
-            _state.update { it.copy(presets = list) }
-        }
-    }
+    fun loadPresets() = chat.loadPresets()
 
-    fun savePreset(preset: PromptPreset) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = presetsStore.add(preset)
-            _state.update { it.copy(presets = list) }
-        }
-    }
+    fun savePreset(preset: PromptPreset) = chat.savePreset(preset)
 
-    fun deletePreset(preset: PromptPreset) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = presetsStore.delete(preset)
-            _state.update { it.copy(presets = list) }
-        }
-    }
+    fun deletePreset(preset: PromptPreset) = chat.deletePreset(preset)
 
-    fun loadSlashCatalog(sessionId: String) {
-        val c = client ?: return
-        viewModelScope.launch {
-            val statics = listOf("help", "compact", "clear", "model", "plan", "status")
-                .map { SlashSuggestion(command = it, hint = null, source = "command") }
-            val skills = runCatching {
-                c.listSkills(sessionId).map { SlashSuggestion(command = it.name, hint = it.description, source = "skill") }
-            }.getOrDefault(emptyList())
-            _state.update { it.copy(slashCatalog = statics + skills) }
-        }
-    }
+    fun loadSlashCatalog(sessionId: String) = chat.loadSlashCatalog(sessionId)
 
-    fun openBrowser() {
-        val session = _state.value.sessions.firstOrNull { it.sessionId == _state.value.currentSessionId }
-        _state.update { it.copy(browserOpen = true) }
-        loadBrowser(session?.cwd)
-    }
+    fun openBrowser() = chat.openBrowser()
 
-    fun closeBrowser() { _state.update { it.copy(browserOpen = false, browserError = null) } }
+    fun closeBrowser() = chat.closeBrowser()
 
-    fun loadBrowser(path: String?) {
-        val c = client ?: return
-        _state.update { it.copy(browserLoading = true, browserError = null) }
-        viewModelScope.launch {
-            runCatching { c.fsList(path) }
-                .onSuccess { res ->
-                    _state.update { s ->
-                        s.copy(
-                            browserLoading = false, browserPath = res.path,
-                            browserEntries = res.entries.map { FsEntry(it.name, it.path, it.isDir, it.sizeBytes) },
-                        )
-                    }
-                }
-                .onFailure { e -> _state.update { it.copy(browserLoading = false, browserError = e.message ?: "List failed") } }
-        }
-    }
+    fun loadBrowser(path: String?) = chat.loadBrowser(path)
 
     // ---------- chat ----------
 
     /**
-     * Best-effort compaction line for the open session (ticket #10). Like
-     * the web client, compaction state rides the command-status operation;
-     * any failure or missing operation reads as "unknown" (still shown,
-     * so the wiring is visible), never a fabricated state.
+     * Best-effort compaction line for the open session (ticket #10); body in ChatController.loadCompaction.
      */
-    fun loadCompaction(sessionId: String) {
-        val c = client ?: return
-        viewModelScope.launch {
-            val op = runCatching {
-                withContext(Dispatchers.IO) { c.commandStatus(sessionId) }
-            }.getOrNull()
-            val text = com.dshandroid.app.data.compactionStatusText(op)
-            _state.update { s -> if (s.currentSessionId == sessionId) s.copy(compactionText = text) else s }
-        }
-    }
+    fun loadCompaction(sessionId: String) = chat.loadCompaction(sessionId)
 
-    fun openSession(sessionId: String) {
-        val c = client ?: return
-        // Leaving the previous session by switching writes its handoff
-        // pointer too (same leave-semantics as closeSession); re-opening the
-        // already-current session writes nothing.
-        val previousId = _state.value.currentSessionId
-        if (!previousId.isNullOrBlank() && previousId != sessionId) {
-            val previousTitle = _state.value.currentTitle.ifBlank {
-                _state.value.sessions.firstOrNull { it.sessionId == previousId }?.title.orEmpty()
-            }
-            putHandoffOnLeave(previousId, previousTitle)
-        }
-        commandPollJob?.cancel()
-        legacyReasoning.clear()
-        _state.update {
-            it.copy(
-                currentSessionId = sessionId,
-                currentTitle = it.sessions.firstOrNull { s -> s.sessionId == sessionId }?.title ?: "",
-                events = emptyList(), loadingHistory = true, liveReasoning = emptyList(),
-                pendingQuestions = it.pendingQuestions.filterValues { q -> q.sessionId == sessionId },
-                pendingApprovals = it.pendingApprovals.filterValues { a -> a.sessionId == sessionId },
-                chatError = null, modelsJson = null, parsedModels = null, modelsError = null,
-                projections = it.sessions.firstOrNull { s -> s.sessionId == sessionId }?.projections,
-                browserOpen = false,
-                compactionText = null,
-            )
-        }
-        loadCompaction(sessionId)
-        loadPresets()
-        loadSlashCatalog(sessionId)
-        // Instant offline open from cache, then network truth merges over it.
-        viewModelScope.launch(Dispatchers.IO) {
-            val cached = cache.loadEvents(sessionId)
-            if (cached.isNotEmpty()) {
-                _state.update { s ->
-                    if (s.currentSessionId == sessionId && s.events.isEmpty()) s.copy(events = cached, loadingHistory = false) else s
-                }
-            }
-        }
-        viewModelScope.launch {
-            try {
-                val page = c.history(sessionId, maxMessages = 60)
-                withContext(Dispatchers.IO) { cache.appendEvents(sessionId, page.events) }
-                _state.update { s ->
-                    if (s.currentSessionId != sessionId) s else s.copy(
-                        events = (s.events + page.events).distinctBy { it.seq }.sortedBy { it.seq },
-                        hasMoreHistory = page.hasMore,
-                        liveReasoning = page.partialReasoning,
-                        projections = page.projections ?: s.projections,
-                        loadingHistory = false,
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update { if (it.currentSessionId == sessionId) it.copy(loadingHistory = false, chatError = e.message) else it }
-            }
-        }
-    }
+    fun openSession(sessionId: String) = chat.openSession(sessionId)
 
-    fun loadOlder() {
-        val s = _state.value
-        val c = client ?: return
-        val sessionId = s.currentSessionId ?: return
-        if (!s.hasMoreHistory || s.events.isEmpty()) return
-        val before = s.events.first().seq
-        viewModelScope.launch {
-            runCatching { c.history(sessionId, maxMessages = 60, beforeSeq = before) }.onSuccess { page ->
-                viewModelScope.launch(Dispatchers.IO) { cache.appendEvents(sessionId, page.events) }
-                _state.update { cur ->
-                    val merged = (page.events + cur.events).distinctBy { it.seq }.sortedBy { it.seq }
-                    cur.copy(events = merged, hasMoreHistory = page.hasMore)
-                }
-            }
-        }
-    }
+    fun loadOlder() = chat.loadOlder()
 
-    fun closeSession() {
-        // spec #20 ticket 18: leaving a session writes the handoff pointer
-        // (reference semantics — PUT on leave, not on open). Silent best-effort.
-        val leavingId = _state.value.currentSessionId
-        val leavingTitle = _state.value.currentTitle.ifBlank {
-            _state.value.sessions.firstOrNull { it.sessionId == leavingId }?.title.orEmpty()
-        }
-        if (!leavingId.isNullOrBlank()) putHandoffOnLeave(leavingId, leavingTitle)
-        _state.update { it.copy(currentSessionId = null, events = emptyList(), liveReasoning = emptyList()) }
-    }
+    fun closeSession() = chat.closeSession()
 
     /** Prepare an attachment picked in UI: images inline base64, other files via /fs/upload receipt. */
-    fun prepareAttachment(uri: Uri): ContentBlock? {
-        val c = client ?: return null
-        val ctx = getApplication<Application>()
-        return try {
-            val resolver = ctx.contentResolver
-            val mime = resolver.getType(uri) ?: "application/octet-stream"
-            val name = queryDisplayName(uri) ?: "file"
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-            if (mime.startsWith("image/")) {
-                ContentBlock.Image(mediaType = mime, base64 = Base64.encodeToString(bytes, Base64.NO_WRAP), name = name)
-            } else {
-                val sessionId = _state.value.currentSessionId ?: return null
-                val receipt = kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                    c.uploadChatFile(sessionId, name, bytes.size.toLong()) { bytes.inputStream() }
-                }
-                ContentBlock.File(receiptId = receipt)
-            }
-        } catch (e: Exception) {
-            _state.update { it.copy(chatError = "Attachment failed: ${e.message}") }
-            null
-        }
-    }
+    fun prepareAttachment(uri: Uri): ContentBlock? = chat.prepareAttachment(uri)
 
-    /**
-     * Bounded read-only polling of an accepted async slash command
-     * (ticket #11). Never re-submits the command; stops on terminal state,
-     * attempt/duration budget, or session switch. Outcome lands as one
-     * chat entry in [AppUiState.commandOutcomes].
-     */
-    private fun startCommandPoll(
-        sessionId: String,
-        command: String,
-        submitted: com.dshandroid.app.data.CommandOperation,
-    ) {
-        val c = client ?: return
-        commandPollJob?.cancel()
-        commandPollJob = viewModelScope.launch {
-            var attempt = 0
-            val startedAt = System.currentTimeMillis()
-            var lastPhase = com.dshandroid.app.data.CommandPhase.RUNNING
-            var lastMessage: String? = submitted.message
-            var timedOut = true
-            while (attempt < com.dshandroid.app.data.COMMAND_POLL_MAX_ATTEMPTS &&
-                System.currentTimeMillis() - startedAt < com.dshandroid.app.data.COMMAND_POLL_MAX_DURATION_MS
-            ) {
-                kotlinx.coroutines.delay(com.dshandroid.app.data.commandPollDelayMs(attempt))
-                if (_state.value.currentSessionId != sessionId) return@launch
-                val op = runCatching {
-                    withContext(Dispatchers.IO) { c.commandStatus(sessionId) }
-                }.getOrNull()
-                val verdict = com.dshandroid.app.data.verdictFor(op, submitted.id, submitted.startedAt)
-                lastPhase = verdict.phase
-                lastMessage = op?.message ?: lastMessage
-                if (verdict.decision == com.dshandroid.app.data.PollDecision.STOP) {
-                    timedOut = false
-                    break
-                }
-                attempt++
-            }
-            if (_state.value.currentSessionId != sessionId) return@launch
-            val text = com.dshandroid.app.data.commandOutcomeText(command, lastPhase, lastMessage, timedOut = timedOut)
-            _state.update { it.copy(commandOutcomes = (it.commandOutcomes + text).takeLast(20)) }
-        }
-    }
-
-    fun send(sessionId: String, text: String, attachments: List<ContentBlock>, mode: String = "queue") {
-        val c = client ?: return
-        _state.update { it.copy(sending = true, chatError = null) }
-        viewModelScope.launch {
-            try {
-                val trimmed = text.trim()
-                if (trimmed.startsWith("/") && attachments.isEmpty()) {
-                    val submit = c.sendCommand(sessionId, trimmed)
-                    val op = submit.operation
-                    if (submit.accepted && op != null) {
-                        startCommandPoll(sessionId, trimmed, op)
-                    }
-                } else {
-                    val content = mutableListOf<ContentBlock>()
-                    attachments.forEach { content += it }
-                    if (trimmed.isNotEmpty()) content += ContentBlock.Text(trimmed)
-                    if (content.isEmpty()) return@launch
-                    if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
-                        val payload = promptPayload(sessionId, content, mode)
-                        opsExecutor!!.execute("session.prompt", payload, sessionId)
-                    } else {
-                        c.prompt(sessionId, content, mode)
-                    }
-                    // Delivered: drop any queued copy of the same text for this session.
-                    withContext(Dispatchers.IO) {
-                        outboxStore.load().filter { it.sessionId == sessionId && it.text == trimmed }
-                            .forEach { outboxStore.remove(it.id) }
-                    }
-                    reloadOutbox()
-                }
-            } catch (e: com.dshandroid.app.data.OperationsPendingException) {
-                refreshPendingOps()
-                _state.update {
-                    it.copy(chatError = "Result unconfirmed — this prompt may already have been sent. Check Pending operations before resending. Operation: ${e.operationId}")
-                }
-            } catch (e: Exception) {
-                // Never auto-retry a prompt blindly: it may already have been delivered.
-                // Text-only prompts that failed on the network go to the offline
-                // outbox instead; flush replays them through the receipts executor
-                // (intent dedupe) so a prompt that actually landed is not resent.
-                val trimmedText = text.trim()
-                val networkish = e is java.io.IOException ||
-                    (e is com.dshandroid.app.data.GatewayException && (e.httpStatus == null || e.httpStatus >= 500)) ||
-                    (e.message?.contains("timeout", ignoreCase = true) == true) ||
-                    (e.message?.contains("connect", ignoreCase = true) == true)
-                if (networkish && attachments.isEmpty() && trimmedText.isNotEmpty() && !trimmedText.startsWith("/")) {
-                    val queued = withContext(Dispatchers.IO) {
-                        outboxStore.append(
-                            com.dshandroid.app.data.cache.OutboxEntry(
-                                id = java.util.UUID.randomUUID().toString(),
-                                sessionId = sessionId, text = trimmedText,
-                                createdAt = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    reloadOutbox()
-                    _state.update {
-                        it.copy(chatError = if (queued) "No connection — prompt saved to outbox; it will send on reconnect." else (e.message ?: "send failed"))
-                    }
-                } else {
-                    _state.update { it.copy(chatError = e.message ?: "send failed") }
-                }
-            } finally {
-                _state.update { it.copy(sending = false) }
-            }
-        }
-    }
+    fun send(sessionId: String, text: String, attachments: List<ContentBlock>, mode: String = "queue") =
+        chat.send(sessionId, text, attachments, mode)
 
     fun answerQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>) {
         val c = client ?: return
-        _state.update { it.copy(pendingQuestions = it.pendingQuestions - rpcId) }
+        chat.removePendingQuestion(rpcId)
         val detail = answers.joinToString("; ") {
             (it.selected + listOfNotNull(it.custom.takeIf { s -> s.isNotBlank() })).joinToString(", ")
         }
@@ -883,20 +613,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             runCatching { c.respondQuestion(rpcId, sessionId, answers) }
-                .onFailure { e -> _state.update { it.copy(chatError = e.message) } }
+                .onFailure { e -> chat.setChatError(e.message) }
         }
     }
 
     fun decideApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean) {
         val c = client ?: return
-        val toolName = _state.value.pendingApprovals[rpcId]?.toolName
-        _state.update { it.copy(pendingApprovals = it.pendingApprovals - rpcId) }
+        val toolName = chat.pendingApprovalToolName(rpcId)
+        chat.removePendingApproval(rpcId)
         viewModelScope.launch(Dispatchers.IO) {
             journal.append(ApprovalRecord(System.currentTimeMillis(), sessionId, "approval", toolName, if (allowed) "allowed-once" else "rejected", null))
         }
         viewModelScope.launch {
             runCatching { c.respondApproval(rpcId, sessionId, approvalId, allowed) }
-                .onFailure { e -> _state.update { it.copy(chatError = e.message) } }
+                .onFailure { e -> chat.setChatError(e.message) }
         }
     }
 
@@ -916,32 +646,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- operations receipts ----------
 
-    private fun ContentBlock.toJson(): kotlinx.serialization.json.JsonObject =
-        kotlinx.serialization.json.buildJsonObject {
-            when (this@toJson) {
-                is ContentBlock.Text -> {
-                    put("type", kotlinx.serialization.json.JsonPrimitive("text"))
-                    put("text", kotlinx.serialization.json.JsonPrimitive(text))
-                }
-                is ContentBlock.Image -> {
-                    put("type", kotlinx.serialization.json.JsonPrimitive("image"))
-                    put("mediaType", kotlinx.serialization.json.JsonPrimitive(mediaType))
-                    put("data", kotlinx.serialization.json.JsonPrimitive(base64))
-                    name?.let { put("name", kotlinx.serialization.json.JsonPrimitive(it)) }
-                }
-                is ContentBlock.File -> {
-                    put("type", kotlinx.serialization.json.JsonPrimitive("file"))
-                    put("receiptId", kotlinx.serialization.json.JsonPrimitive(receiptId))
-                }
-            }
-        }
-
-    private fun promptPayload(sessionId: String, content: List<ContentBlock>, mode: String = "queue") =
-        kotlinx.serialization.json.buildJsonObject {
-            put("sessionId", kotlinx.serialization.json.JsonPrimitive(sessionId))
-            put("mode", kotlinx.serialization.json.JsonPrimitive(mode))
-            put("content", kotlinx.serialization.json.JsonArray(content.map { it.toJson() }))
-        }
+    // ContentBlock.toJson/promptPayload moved to ChatController (Step S3a).
 
     fun refreshPendingOps() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -958,7 +663,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 exec.check(id)
             } catch (e: Exception) {
-                _state.update { it.copy(chatError = e.message) }
+                chat.setChatError(e.message)
             } finally {
                 _state.update { it.copy(checkingOpId = null) }
                 refreshPendingOps()
@@ -987,7 +692,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { c.archiveSession(sessionId) }
                 .onSuccess {
-                    if (_state.value.currentSessionId == sessionId) closeSession()
+                    if (chat.state.value.currentSessionId == sessionId) closeSession()
                     refreshSessions()
                 }
                 .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
@@ -1040,24 +745,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun goalAction(action: String) {
         val c = client ?: return
-        val s = _state.value
+        val s = chat.state.value
         val sessionId = s.currentSessionId ?: return
         viewModelScope.launch {
             runCatching {
                 c.goalAction(sessionId, action, s.projections.goalRefId(), s.projections.goalRefRevision())
-            }.onFailure { e -> _state.update { it.copy(chatError = e.message) } }
+            }.onFailure { e -> chat.setChatError(e.message) }
         }
     }
 
-    fun ensureAttachmentImage(sessionId: String, ref: AttachmentRef) {
-        if (_state.value.attachedImagesBase64.containsKey(ref.attachmentId)) return
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { c.attachmentBase64(sessionId, ref) }.onSuccess { b64 ->
-                if (b64 != null) _state.update { it.copy(attachedImagesBase64 = it.attachedImagesBase64 + (ref.attachmentId to b64)) }
-            }
-        }
-    }
+    fun ensureAttachmentImage(sessionId: String, ref: AttachmentRef) =
+        chat.ensureAttachmentImage(sessionId, ref)
+
 
     // ---------- pin / workspace meta ----------
 
@@ -1128,9 +827,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         .joinToString("") { "%02x".format(it) }
                     if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException("Checksum mismatch")
                 }
-                withContext(Dispatchers.IO) { saveToDownloads(accepted.fileName, bytes) }
+                withContext(Dispatchers.IO) { chat.saveToDownloads(accepted.fileName, bytes) }
                 withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "downloaded") } }
-                _state.update { it.copy(inboxLoading = false, chatError = "Saved to Downloads: ${accepted.fileName}") }
+                _state.update { it.copy(inboxLoading = false) }
+                chat.setChatError("Saved to Downloads: ${accepted.fileName}")
                 loadInbox()
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "failed") } }
@@ -1148,25 +848,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun saveToDownloads(fileName: String, bytes: ByteArray) {
-        val ctx = getApplication<Application>()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
-            }
-            val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Downloads insert failed")
-            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                ?: throw IllegalStateException("Downloads open failed")
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-            dir.mkdirs()
-            java.io.File(dir, fileName).writeBytes(bytes)
-        }
-    }
+    // saveToDownloads moved to ChatController (Step S3a).
 
     // ---------- turn diff ----------
 
@@ -1367,51 +1049,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- offline outbox ----------
 
-    fun reloadOutbox() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val entries = outboxStore.load()
-            _state.update { it.copy(outboxEntries = entries) }
-        }
-    }
+    fun reloadOutbox() = chat.reloadOutbox()
 
-    fun flushOutbox() {
-        if (_state.value.outboxFlushing) return
-        val c = client ?: return
-        _state.update { it.copy(outboxFlushing = true) }
-        viewModelScope.launch {
-            try {
-                val entries = withContext(Dispatchers.IO) { outboxStore.load() }
-                for (entry in entries) {
-                    try {
-                        val content = listOf(ContentBlock.Text(entry.text))
-                        if (runCatching { c.operationsSupported() }.getOrDefault(false) && opsExecutor != null) {
-                            opsExecutor!!.execute("session.prompt", promptPayload(entry.sessionId, content), entry.sessionId)
-                        } else {
-                            c.prompt(entry.sessionId, content)
-                        }
-                        withContext(Dispatchers.IO) { outboxStore.remove(entry.id) }
-                    } catch (e: com.dshandroid.app.data.OperationsPendingException) {
-                        // Receipts journal now tracks this write; drop the outbox copy and stop.
-                        refreshPendingOps()
-                        withContext(Dispatchers.IO) { outboxStore.remove(entry.id) }
-                        break
-                    } catch (e: Exception) {
-                        break // head-of-line: keep order, retry on next reconnect/manual flush
-                    }
-                }
-                reloadOutbox()
-            } finally {
-                _state.update { it.copy(outboxFlushing = false) }
-            }
-        }
-    }
+    fun flushOutbox() = chat.flushOutbox()
 
-    fun discardOutboxEntry(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            outboxStore.remove(id)
-            reloadOutbox()
-        }
-    }
+    fun discardOutboxEntry(id: String) = chat.discardOutboxEntry(id)
 
     // ---------- onboarding / host search / skills / @refs ----------
 
@@ -1743,7 +1385,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             s.sessions.firstOrNull { it.sessionId == sessionId }?.title?.takeIf { it.isNotBlank() }
                 ?: "Session …${sessionId.takeLast(8)}"
         return com.dshandroid.app.data.buildAttentionInbox(
-            approvals = s.pendingApprovals.values.map { frame ->
+            approvals = chat.state.value.pendingApprovals.values.map { frame ->
                 com.dshandroid.app.data.AttentionEntry(
                     kind = com.dshandroid.app.data.AttentionKind.APPROVAL,
                     sessionId = frame.sessionId,
@@ -1751,7 +1393,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     detail = frame.toolName ?: frame.approvalId,
                 )
             },
-            questions = s.pendingQuestions.values.flatMap { frame ->
+            questions = chat.state.value.pendingQuestions.values.flatMap { frame ->
                 frame.questions.map { q ->
                     com.dshandroid.app.data.AttentionEntry(
                         kind = com.dshandroid.app.data.AttentionKind.QUESTION,
@@ -1772,33 +1414,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** B3: downloads the session export zip into memory; the UI saves it via SAF. */
-    fun exportSession(sessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(exportLoading = true, exportError = null, exportReady = false) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.exportSession(sessionId) } }
-                .onSuccess { bytes ->
-                    pendingExportBytes = bytes
-                    _state.update { it.copy(exportLoading = false, exportReady = true) }
-                }
-                .onFailure { e ->
-                    _state.update { it.copy(exportLoading = false, exportError = e.message ?: "Export failed") }
-                }
-        }
-    }
+    fun exportSession(sessionId: String) = chat.exportSession(sessionId)
 
     /** Hands the downloaded export bytes to the UI saver and clears the buffer. */
-    fun consumeExportBytes(): ByteArray? {
-        val bytes = pendingExportBytes
-        pendingExportBytes = null
-        _state.update { it.copy(exportReady = false) }
-        return bytes
-    }
+    fun consumeExportBytes(): ByteArray? = chat.consumeExportBytes()
 
-    fun clearExport() {
-        pendingExportBytes = null
-        _state.update { it.copy(exportReady = false, exportError = null) }
-    }
+    fun clearExport() = chat.clearExport()
 
     /** B4: loads the host permission-preset catalog (with sandbox fallback). */
     fun loadPermissionCatalog() {
@@ -1829,7 +1450,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { withContext(Dispatchers.IO) { c.sendCommand(sessionId, "/permission $value") } }
                 .onSuccess { submit ->
                     val op = submit.operation
-                    if (submit.accepted && op != null) startCommandPoll(sessionId, "/permission $value", op)
+                    if (submit.accepted && op != null) chat.startCommandPoll(sessionId, "/permission $value", op)
                     _state.update { it.copy(permissionFeedback = "Requested $value — watching for the host outcome.") }
                 }
                 .onFailure { e -> _state.update { it.copy(permissionFeedback = e.message ?: "Preset switch failed") } }
@@ -1978,64 +1599,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadBoards(workspaceId: String) = support.loadBoards(workspaceId)
 
     /** B16: creates a folder in the current browser directory and reloads it. */
-    fun createBrowserFolder(name: String) {
-        val c = client ?: return
-        val parent = _state.value.browserPath
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.fsMkdir(parent, name.trim()) } }
-                .onSuccess { loadBrowser(parent) }
-                .onFailure { e -> _state.update { it.copy(browserError = e.message ?: "Create folder failed") } }
-        }
-    }
+    fun createBrowserFolder(name: String) = chat.createBrowserFolder(name)
 
     /** B16: loads a text preview for a browser file. */
-    fun loadBrowserPreview(path: String) {
-        val c = client ?: return
-        _state.update { it.copy(browserPreviewLoading = true, browserPreviewError = null, browserPreview = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.fsPreview(path) } }
-                .onSuccess { preview -> _state.update { it.copy(browserPreview = preview, browserPreviewLoading = false) } }
-                .onFailure { e ->
-                    _state.update { it.copy(browserPreviewLoading = false, browserPreviewError = e.message ?: "Preview unavailable") }
-                }
-        }
-    }
+    fun loadBrowserPreview(path: String) = chat.loadBrowserPreview(path)
 
-    fun clearBrowserPreview() {
-        _state.update { it.copy(browserPreview = null, browserPreviewError = null, browserPreviewLoading = false) }
-    }
+    fun clearBrowserPreview() = chat.clearBrowserPreview()
 
     /** B16/B21: saves a host file (preview target) to system Downloads. */
-    fun downloadBrowserFile(path: String, name: String) {
-        val c = client ?: return
-        _state.update { it.copy(downloadFeedback = null) }
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bytes = c.fsFile(path)
-                    saveToDownloads(name, bytes)
-                }
-            }.onSuccess { _state.update { it.copy(downloadFeedback = "Saved to Downloads: $name") } }
-                .onFailure { e -> _state.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
-        }
-    }
+    fun downloadBrowserFile(path: String, name: String) = chat.downloadBrowserFile(path, name)
 
     /** B21: saves a session attachment (image block) to system Downloads. */
-    fun downloadSessionAttachment(sessionId: String, attachmentId: String, fileName: String) {
-        val c = client ?: return
-        _state.update { it.copy(downloadFeedback = null) }
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bytes = c.sessionFile(sessionId, attachmentId)
-                    saveToDownloads(fileName, bytes)
-                }
-            }.onSuccess { _state.update { it.copy(downloadFeedback = "Saved to Downloads: $fileName") } }
-                .onFailure { e -> _state.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
-        }
-    }
+    fun downloadSessionAttachment(sessionId: String, attachmentId: String, fileName: String) =
+        chat.downloadSessionAttachment(sessionId, attachmentId, fileName)
 
-    fun clearDownloadFeedback() = _state.update { it.copy(downloadFeedback = null) }
+    fun clearDownloadFeedback() = chat.clearDownloadFeedback()
 
     // ---------- B17: workbench ----------
 
@@ -2217,27 +1795,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearPreflight() = support.clearPreflight()
 
     /** B11: loads the device-local note for a session. */
-    fun loadSessionNote(sessionId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val note = sessionNotesStore.load(sessionId)
-            _state.update {
-                it.copy(
-                    sessionNoteText = note?.text.orEmpty(),
-                    sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 },
-                )
-            }
-        }
-    }
+    fun loadSessionNote(sessionId: String) = chat.loadSessionNote(sessionId)
 
     /** B11: saves (or clears, when blank) the device-local session note. */
-    fun saveSessionNote(sessionId: String, text: String) {
-        _state.update { it.copy(sessionNoteText = text) }
-        viewModelScope.launch(Dispatchers.IO) {
-            sessionNotesStore.save(sessionId, text)
-            val note = sessionNotesStore.load(sessionId)
-            _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
-        }
-    }
+    fun saveSessionNote(sessionId: String, text: String) = chat.saveSessionNote(sessionId, text)
 
     // ---------- spec #20 ticket 17: plugin market + host/gateway diagnostics ----------
     // Step S2: bodies live in SupportController; facade delegations below.
@@ -2396,7 +1957,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 var detail = first
                 val firstAction = contextDetailAction(
-                    _state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
+                    chat.state.value.projections.contextTimelineDetailRev(), first.rev, alreadyRefetched = false,
                 )
                 // Unknown projection revision cannot verify the detail: it is
                 // shown with the stale warning (ACCEPT_STALE), never silently
@@ -2409,7 +1970,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         detail = second
                         stale = contextDetailAction(
-                            _state.value.projections.contextTimelineDetailRev(), second.rev, alreadyRefetched = true,
+                            chat.state.value.projections.contextTimelineDetailRev(), second.rev, alreadyRefetched = true,
                         ) == ContextDetailAction.ACCEPT_STALE
                     }
                 }
@@ -3040,49 +2601,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- realtime ----------
 
+    /**
+     * Realtime routing (facade): chat-frame ingestion lives in
+     * ChatController (Step S3a); HostChanged (pinned sessions + list
+     * refresh) stays here until Connection/Sessions (S4a/S4b).
+     */
     private fun onFrame(frame: RealtimeFrame) {
+        if (chat.onFrame(frame)) return
         when (frame) {
-            is RealtimeFrame.SessionEvent -> {
-                val st = _state.value
-                if (frame.event.type == "assistant/chunk" || frame.event.type == "reasoning-chunks") {
-                    handleLegacyReasoningChunk(frame.event)
-                    return
-                }
-                if (frame.sessionId != st.currentSessionId) {
-                    // Keep session list fresh; event itself belongs to another chat.
-                    refreshSessions()
-                    return
-                }
-                val alreadyHave = _state.value.events.any { it.seq == frame.event.seq }
-                _state.update { s ->
-                    if (alreadyHave) s
-                    else s.copy(events = s.events + frame.event)
-                }
-                if (!alreadyHave) {
-                    val ev = frame.event
-                    viewModelScope.launch(Dispatchers.IO) { cache.appendEvents(frame.sessionId, listOf(ev)) }
-                }
-                when (frame.event.type) {
-                    "assistant/message", "assistant/attempt" -> {
-                        legacyReasoning.clear()
-                        _state.update { s -> if (s.currentSessionId == frame.sessionId) s.copy(liveReasoning = emptyList()) else s }
-                    }
-                }
-            }
-            is RealtimeFrame.Reasoning -> {
-                if (frame.sessionId == _state.value.currentSessionId) {
-                    legacyReasoning.clear()
-                    _state.update { it.copy(liveReasoning = frame.blocks) }
-                }
-            }
-            is RealtimeFrame.ApprovalRequested -> _state.update { it.copy(pendingApprovals = it.pendingApprovals + (frame.rpcId to frame)) }
-            is RealtimeFrame.QuestionRequested -> _state.update { it.copy(pendingQuestions = it.pendingQuestions + (frame.rpcId to frame)) }
-            is RealtimeFrame.ApprovalResolved -> _state.update { s ->
-                s.copy(pendingApprovals = s.pendingApprovals.filterValues { it.approvalId != frame.approvalId })
-            }
-            is RealtimeFrame.QuestionResolved -> _state.update { s ->
-                s.copy(pendingQuestions = s.pendingQuestions.filterKeys { it != frame.questionRpcId })
-            }
             is RealtimeFrame.HostChanged -> {
                 if (frame.type == "host/pinned-sessions-changed") {
                     val arr = frame.payload["pinnedSessionIds"] as? kotlinx.serialization.json.JsonArray
@@ -3093,78 +2619,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshSessions()
             }
-            is RealtimeFrame.Other -> {
-                // Live projection updates for the open session: {type:"session/projection", sessionId, key, value}
-                val p = frame.payload
-                val sid = (p["sessionId"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-                val key = (p["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-                val value = p["value"]
-                if (frame.type == "session/projection" && sid == _state.value.currentSessionId && key != null && value != null) {
-                    _state.update { s ->
-                        val merged = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
-                        s.projections?.forEach { (k, v) -> merged[k] = v }
-                        merged[key] = value
-                        s.copy(projections = JsonObject(merged))
-                    }
-                }
-            }
+            else -> Unit
         }
     }
 
-    private fun handleLegacyReasoningChunk(event: ChatEvent) {
-        // Defensive: gateway data shapes vary; extract best-effort.
-        val d = event.data
-        fun str(key: String) = (d[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe()
-        fun int(key: String) = d[key]?.let { runCatching { it.toString().toInt() }.getOrNull() }
-        val chunk = d["chunk"] as? JsonObject
-        val turn = int("turn") ?: chunk?.get("turn")?.let { runCatching { it.toString().toInt() }.getOrNull() } ?: 0
-        val step = int("step") ?: 0
-        val index = chunk?.get("index")?.let { runCatching { it.toString().toInt() }.getOrNull() } ?: 0
-        val key = "$turn:$step:$index"
-        val deltaType = chunk?.get("type")?.toString()?.trim('"') ?: str("type") ?: ""
-        val text = chunkText(chunk, d)
-        when (deltaType) {
-            "block-start" -> legacyReasoning[key] = ReasoningBlock(turn, step, index, "")
-            "reasoning-delta" -> {
-                val prev = legacyReasoning[key] ?: ReasoningBlock(turn, step, index, "")
-                legacyReasoning[key] = prev.copy(text = prev.text + text)
-            }
-            "block-end" -> {
-                val blockObj = chunk?.get("block") as? JsonObject
-                val finalText = blockObj?.get("text")?.toString()?.trim('"')?.takeIf { it.isNotEmpty() && it != "null" } ?: text
-                legacyReasoning[key] = ReasoningBlock(turn, step, index, finalText)
-            }
-            else -> {
-                val texts = d["texts"]?.toString()?.trim('[', ']') ?: text
-                if (texts.isNotBlank()) {
-                    val prev = legacyReasoning[key] ?: ReasoningBlock(turn, step, index, "")
-                    legacyReasoning[key] = prev.copy(text = prev.text + texts)
-                }
-            }
-        }
-        _state.update { it.copy(liveReasoning = legacyReasoning.values.toList()) }
-    }
-
-    private fun chunkText(chunk: JsonObject?, d: JsonObject): String {
-        val candidates = listOf(
-            chunk?.get("text"), chunk?.get("delta"), d["text"], d["delta"],
-        )
-        for (c in candidates) {
-            val raw = c?.toString()?.trim() ?: continue
-            if (raw != "null" && raw.isNotBlank()) return raw.trim('"')
-        }
-        return ""
-    }
-
-    private fun queryDisplayName(uri: Uri): String? {
-        val ctx = getApplication<Application>()
-        return try {
-            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
-                if (cur.moveToFirst()) cur.getString(0) else null
-            }
-        } catch (_: Exception) { null }
-    }
 }
 
-private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String =
-    if (isString) content else content
