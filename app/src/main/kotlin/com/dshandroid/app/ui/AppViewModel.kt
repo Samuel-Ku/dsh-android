@@ -201,6 +201,10 @@ data class AppUiState(
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
     val turnDiffActionFeedback: String? = null,
+    // spec #20 ticket 13: host-backed @ resolution (composer)
+    val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
+    val atMentionQuery: String? = null,
+    val atMentionSessionId: String? = null,
 )
 
 /** One row of the multi-host overview (backlog B18): a profile plus its live probe. */
@@ -2361,6 +2365,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sessionNotesStore.save(sessionId, text)
             val note = sessionNotesStore.load(sessionId)
             _state.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
+        }
+    }
+
+    // ---------- spec #20 ticket 13: composer @ resolution ----------
+
+    private var atMentionJob: Job? = null
+
+    /** Host-failure-is-null wrapper: cancellation always propagates. */
+    private suspend fun <T> settledAtMention(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Host-backed `@` suggestions for [query] (ticket 13): both host RPCs run
+     * in parallel (web allSettled parity), debounced 250ms and cancelled on
+     * query change; each failed source falls back independently (files ->
+     * the /fs/list listing of the session cwd, sessions -> dropped). Silent
+     * by design: host errors never surface in the composer, and a stale
+     * (superseded) result is dropped instead of overwriting the newer query.
+     */
+    fun loadAtMentions(sessionId: String, query: String) {
+        val c = client ?: return
+        loadAtRefs(sessionId)
+        val st = _state.value
+        if (st.atMentionSessionId == sessionId && st.atMentionQuery == query) return
+        atMentionJob?.cancel()
+        _state.update { it.copy(atMentionSessionId = sessionId, atMentionQuery = query) }
+        atMentionJob = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(250)
+                val (hostFiles, hostSessions) = coroutineScope {
+                    val f = async { settledAtMention { c.fileReferences(sessionId, query) } }
+                    val s = async { settledAtMention { c.sessionCandidates(sessionId, query) } }
+                    f.await() to s.await()
+                }
+                var fsEntries = _state.value.atRefEntries
+                if (hostFiles == null && _state.value.atRefsSessionId != sessionId) {
+                    val cwd = _state.value.sessions.firstOrNull { it.sessionId == sessionId }?.cwd
+                    val fetched = settledAtMention { c.fsList(cwd) }
+                    if (fetched != null) {
+                        fsEntries = fetched.entries.filter { e -> !e.isDir }.take(60)
+                        _state.update { s ->
+                            if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                                s.copy(atRefEntries = fsEntries, atRefsSessionId = sessionId)
+                            } else s
+                        }
+                    }
+                }
+                val merged = com.dshandroid.app.data.mergeAtMentionSuggestions(
+                    hostFiles = hostFiles,
+                    hostSessions = hostSessions,
+                    fsEntries = fsEntries,
+                    query = query,
+                )
+                _state.update { s ->
+                    if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                        s.copy(atMentionSuggestions = merged)
+                    } else s
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer query (or the @ token closed): the
+                // newer call owns the state now, nothing to apply.
+            }
+        }
+    }
+
+    /** Clears @ suggestions when the @ token closes (composer text moved on). */
+    fun clearAtMentions() {
+        atMentionJob?.cancel()
+        atMentionJob = null
+        _state.update {
+            it.copy(atMentionSuggestions = emptyList(), atMentionQuery = null, atMentionSessionId = null)
         }
     }
 
