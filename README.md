@@ -16,7 +16,7 @@ dotted RPC protocol (`/api/session.list`, `/api/session.history`,
 `/api/session.prompt`, `/api/respond`, `/api/events.mux|host`, long-poll
 fallback `/api/events.poll`), so no gateway changes are required.
 
-## Status (v1.2.0)
+## Status (v1.3.0)
 
 Shipped and live-verified against a real gateway on a physical phone:
 connect/onboarding, QR + Wi-Fi discovery with ECDH pairing, multi-profile
@@ -29,13 +29,13 @@ host schedules (full CRUD + delivery history), offline cache + outbox,
 operations receipts, peak reminders, E2EE relay profiles (persistent
 pinned-TLS transport), diagnostics with shareable report, voice input,
 screenshot markup, EN + UK main-surface strings. 175 unit tests.
-Post-1.2.0 (unreleased): composer/diagnostics polish plus the full
+v1.3.0 adds: composer/diagnostics polish plus the full
 `IMPLEMENTATION-BACKLOG.md` B3–B25 slice — session export, permission
 presets, attention inbox + hosts overview, update check, prompt-queue
 editor, feedback form, AI doctor, session notes, task/teams boards,
 approval AI summaries, fs mkdir/preview, workbench, turn-diff fork/revert-ask,
 per-session cost insights, session-file downloads, plugins preflight
-diagnostics and the edge-swipe drawer (240 unit tests). B25 ("always allow"
+diagnostics and the edge-swipe drawer (244 unit tests). B25 ("always allow"
 from a notification) stays blocked upstream: the host outcome vocabulary has
 no such value, and the client now refuses to send unknown outcomes.
 
