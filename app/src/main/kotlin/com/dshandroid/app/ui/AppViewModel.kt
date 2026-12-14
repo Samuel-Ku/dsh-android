@@ -344,6 +344,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onLeaveSession = { sessionId, title -> putHandoffOnLeave(sessionId, title) },
         onRefreshSessions = { refreshSessions() },
         onRefreshPendingOps = { refreshPendingOps() },
+        journal = journal,
+        opsJournal = opsJournal,
+        inboxKeyProvider = { store.inboxKey() },
+        onSessionsError = { msg -> _state.update { it.copy(sessionsError = msg) } },
     )
 
     /** Facade state: non-controller sections from [_state] with Support and Chat sections overlaid. */
@@ -602,90 +606,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun send(sessionId: String, text: String, attachments: List<ContentBlock>, mode: String = "queue") =
         chat.send(sessionId, text, attachments, mode)
 
-    fun answerQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>) {
-        val c = client ?: return
-        chat.removePendingQuestion(rpcId)
-        val detail = answers.joinToString("; ") {
-            (it.selected + listOfNotNull(it.custom.takeIf { s -> s.isNotBlank() })).joinToString(", ")
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            journal.append(ApprovalRecord(System.currentTimeMillis(), sessionId, "question", null, "answered", detail.take(600)))
-        }
-        viewModelScope.launch {
-            runCatching { c.respondQuestion(rpcId, sessionId, answers) }
-                .onFailure { e -> chat.setChatError(e.message) }
-        }
-    }
+    // Step S3b: decision methods delegated to ChatController.
+    fun answerQuestion(rpcId: String, sessionId: String, answers: List<QuestionAnswer>) =
+        chat.answerQuestion(rpcId, sessionId, answers)
 
-    fun decideApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean) {
-        val c = client ?: return
-        val toolName = chat.pendingApprovalToolName(rpcId)
-        chat.removePendingApproval(rpcId)
-        viewModelScope.launch(Dispatchers.IO) {
-            journal.append(ApprovalRecord(System.currentTimeMillis(), sessionId, "approval", toolName, if (allowed) "allowed-once" else "rejected", null))
-        }
-        viewModelScope.launch {
-            runCatching { c.respondApproval(rpcId, sessionId, approvalId, allowed) }
-                .onFailure { e -> chat.setChatError(e.message) }
-        }
-    }
+    fun decideApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean) =
+        chat.decideApproval(rpcId, sessionId, approvalId, allowed)
 
-    fun loadApprovalHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val rows = journal.load().map { com.dshandroid.app.ui.chat.ApprovalRow(it.ts, it.sessionId, it.kind, it.toolName, it.outcome, it.detail) }
-            _state.update { it.copy(approvalRows = rows) }
-        }
-    }
+    fun loadApprovalHistory() = chat.loadApprovalHistory()
 
-    fun clearApprovalHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            journal.clear()
-            _state.update { it.copy(approvalRows = emptyList()) }
-        }
-    }
+    fun clearApprovalHistory() = chat.clearApprovalHistory()
 
     // ---------- operations receipts ----------
 
     // ContentBlock.toJson/promptPayload moved to ChatController (Step S3a).
 
-    fun refreshPendingOps() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val rows = opsJournal.loadActive(System.currentTimeMillis())
-                .map { com.dshandroid.app.ui.chat.OpRow(it.id, it.method, it.sessionId, it.createdAt, it.phase, it.receiptMissing) }
-            _state.update { it.copy(opRows = rows) }
-        }
-    }
+    fun refreshPendingOps(): Unit = chat.refreshPendingOps()
 
-    fun checkPendingOp(id: String) {
-        val exec = opsExecutor ?: return
-        _state.update { it.copy(checkingOpId = id) }
-        viewModelScope.launch {
-            try {
-                exec.check(id)
-            } catch (e: Exception) {
-                chat.setChatError(e.message)
-            } finally {
-                _state.update { it.copy(checkingOpId = null) }
-                refreshPendingOps()
-            }
-        }
-    }
+    fun checkPendingOp(id: String) = chat.checkPendingOp(id)
 
-    fun dismissPendingOp(id: String) {
-        opsExecutor?.dismiss(id)
-        refreshPendingOps()
-    }
+    fun dismissPendingOp(id: String) = chat.dismissPendingOp(id)
 
     // ---------- session extras / subagents / goal ----------
 
-    fun forkSession(sessionId: String) {
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { c.forkSession(sessionId) }
-                .onSuccess { newId -> refreshSessions(); openSession(newId) }
-                .onFailure { e -> _state.update { it.copy(sessionsError = e.message) } }
-        }
-    }
+    fun forkSession(sessionId: String) = chat.forkSession(sessionId)
+
 
     fun archiveSession(sessionId: String) {
         val c = client ?: return
@@ -717,42 +662,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadSubagents(parentSessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(subagentsLoading = true, subagentsError = null) }
-        viewModelScope.launch {
-            runCatching { c.listSubagents(parentSessionId) }
-                .onSuccess { list ->
-                    _state.update { s ->
-                        s.copy(
-                            subagentsLoading = false,
-                            subagentRows = list.map { com.dshandroid.app.ui.chat.SubagentRow(it.id, it.label, it.activity, it.completed, it.mode, it.hasChildren) },
-                        )
-                    }
-                }
-                .onFailure { e -> _state.update { it.copy(subagentsLoading = false, subagentsError = e.message) } }
-        }
-    }
+    fun loadSubagents(parentSessionId: String) = chat.loadSubagents(parentSessionId)
 
-    fun interruptSubagent(parentSessionId: String, childSessionId: String) {
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { c.interruptSubagent(parentSessionId, childSessionId) }
-                .onSuccess { loadSubagents(parentSessionId) }
-                .onFailure { e -> _state.update { it.copy(subagentsError = e.message) } }
-        }
-    }
+    fun interruptSubagent(parentSessionId: String, childSessionId: String) =
+        chat.interruptSubagent(parentSessionId, childSessionId)
 
-    fun goalAction(action: String) {
-        val c = client ?: return
-        val s = chat.state.value
-        val sessionId = s.currentSessionId ?: return
-        viewModelScope.launch {
-            runCatching {
-                c.goalAction(sessionId, action, s.projections.goalRefId(), s.projections.goalRefRevision())
-            }.onFailure { e -> chat.setChatError(e.message) }
-        }
-    }
+    fun goalAction(action: String) = chat.goalAction(action)
 
     fun ensureAttachmentImage(sessionId: String, ref: AttachmentRef) =
         chat.ensureAttachmentImage(sessionId, ref)
@@ -793,86 +708,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- file inbox ----------
 
-    fun loadInbox() {
-        val c = client ?: return
-        val key = store.inboxKey()
-        _state.update { it.copy(inboxLoading = true, inboxError = null) }
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { c.inboxRegister(key, "DSH Android") }
-                val rows = withContext(Dispatchers.IO) { c.inboxList(key) }
-                _state.update { s ->
-                    s.copy(
-                        inboxLoading = false,
-                        inboxRows = rows.map { com.dshandroid.app.ui.chat.InboxRow(it.id, it.fileName, it.sizeBytes, it.phase) },
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Inbox unavailable") }
-            }
-        }
-    }
+    fun loadInbox() = chat.loadInbox()
 
-    fun receiveInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
-        val c = client ?: return
-        val key = store.inboxKey()
-        _state.update { it.copy(inboxLoading = true, inboxError = null) }
-        viewModelScope.launch {
-            try {
-                val accepted = withContext(Dispatchers.IO) { c.inboxAccept(key, row.id) }
-                val bytes = withContext(Dispatchers.IO) { c.inboxDownload(row.id, accepted.ticket) }
-                if (accepted.sizeBytes > 0 && bytes.size.toLong() != accepted.sizeBytes) throw IllegalStateException("Size mismatch")
-                accepted.sha256?.let { expected ->
-                    val actual = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-                        .joinToString("") { "%02x".format(it) }
-                    if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException("Checksum mismatch")
-                }
-                withContext(Dispatchers.IO) { chat.saveToDownloads(accepted.fileName, bytes) }
-                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "downloaded") } }
-                _state.update { it.copy(inboxLoading = false) }
-                chat.setChatError("Saved to Downloads: ${accepted.fileName}")
-                loadInbox()
-            } catch (e: Exception) {
-                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "failed") } }
-                _state.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Receive failed") }
-            }
-        }
-    }
+    fun receiveInbox(row: com.dshandroid.app.ui.chat.InboxRow) = chat.receiveInbox(row)
 
-    fun rejectInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { c.inboxReject(store.inboxKey(), row.id) }
-                .onSuccess { loadInbox() }
-                .onFailure { e -> _state.update { it.copy(inboxError = e.message) } }
-        }
-    }
+    fun rejectInbox(row: com.dshandroid.app.ui.chat.InboxRow) = chat.rejectInbox(row)
 
     // saveToDownloads moved to ChatController (Step S3a).
 
     // ---------- turn diff ----------
 
-    fun loadTurnChanges(sessionId: String, seq: Long) {
-        val c = client ?: return
-        _state.update { it.copy(turnChanges = null, turnChangesSeq = seq, turnDiffText = null, selectedDiffIndex = null, turnDiffError = null, turnDiffLoading = true) }
-        viewModelScope.launch {
-            runCatching { c.changesSummary(sessionId, seq) }
-                .onSuccess { tc -> _state.update { it.copy(turnChanges = tc, turnDiffLoading = false) } }
-                .onFailure { e -> _state.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Changes unavailable") } }
-        }
-    }
+    fun loadTurnChanges(sessionId: String, seq: Long) = chat.loadTurnChanges(sessionId, seq)
 
-    fun loadTurnDiff(sessionId: String, seq: Long, index: Int) {
-        val c = client ?: return
-        _state.update { it.copy(selectedDiffIndex = index, turnDiffText = null, turnDiffLoading = true, turnDiffError = null) }
-        viewModelScope.launch {
-            runCatching { c.changesDiff(sessionId, seq, index) }
-                .onSuccess { text -> _state.update { it.copy(turnDiffText = text, turnDiffLoading = false) } }
-                .onFailure { e -> _state.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Diff unavailable") } }
-        }
-    }
+    fun loadTurnDiff(sessionId: String, seq: Long, index: Int) = chat.loadTurnDiff(sessionId, seq, index)
 
-    fun closeTurnDiffFile() = _state.update { it.copy(selectedDiffIndex = null, turnDiffText = null) }
+    fun closeTurnDiffFile() = chat.closeTurnDiffFile()
 
     // ---------- composer prefs (issue #6) ----------
 
@@ -1422,151 +1272,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearExport() = chat.clearExport()
 
     /** B4: loads the host permission-preset catalog (with sandbox fallback). */
-    fun loadPermissionCatalog() {
-        val c = client ?: return
-        _state.update { it.copy(permissionLoading = true, permissionError = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.permissionPresetsCatalog() } }
-                .onSuccess { catalog ->
-                    _state.update { it.copy(permissionCatalog = catalog, permissionLoading = false) }
-                }
-                .onFailure { e ->
-                    _state.update {
-                        it.copy(
-                            permissionCatalog = null, permissionLoading = false,
-                            permissionError = (e.message ?: "Catalog unavailable") +
-                                " — showing sandbox-mode fallback.",
-                        )
-                    }
-                }
-        }
-    }
+    fun loadPermissionCatalog() = chat.loadPermissionCatalog()
 
     /** B4: applies a preset via the `/permission <value>` slash command (web parity). */
-    fun setPermissionPreset(sessionId: String, value: String) {
-        val c = client ?: return
-        _state.update { it.copy(permissionFeedback = "Switching to $value…") }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.sendCommand(sessionId, "/permission $value") } }
-                .onSuccess { submit ->
-                    val op = submit.operation
-                    if (submit.accepted && op != null) chat.startCommandPoll(sessionId, "/permission $value", op)
-                    _state.update { it.copy(permissionFeedback = "Requested $value — watching for the host outcome.") }
-                }
-                .onFailure { e -> _state.update { it.copy(permissionFeedback = e.message ?: "Preset switch failed") } }
-        }
-    }
+    fun setPermissionPreset(sessionId: String, value: String) = chat.setPermissionPreset(sessionId, value)
 
     /** B8: loads the host prompt queue snapshot for the open session. */
-    fun loadQueue(sessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(queueLoading = true, queueError = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }
-                .onSuccess { snap -> _state.update { it.copy(queueSnapshot = snap, queueLoading = false) } }
-                .onFailure { e -> _state.update { it.copy(queueLoading = false, queueError = e.message ?: "Queue unavailable") } }
-        }
-    }
+    fun loadQueue(sessionId: String) = chat.loadQueue(sessionId)
 
     /**
      * B8: mutates one queue item (steer/remove/edit). Re-reads the snapshot
      * first and sends the current content as expectedContent for edits, so a
      * stale editor can never overwrite a changed item (host-queue parity).
      */
-    fun updateQueueItem(sessionId: String, itemId: String, kind: String, newText: String? = null) {
-        val c = client ?: return
-        _state.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
-        viewModelScope.launch {
-            try {
-                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
-                val item = snap.items.firstOrNull { it.id == itemId }
-                if (item == null || !com.dshandroid.app.data.queueItemActionable(item)) {
-                    _state.update { it.copy(queueLoading = false, queueFeedback = "Item is no longer pending.") }
-                    return@launch
-                }
-                if (kind == "steer" && (item.placement != "queued" || !snap.running)) {
-                    _state.update { it.copy(queueLoading = false, queueFeedback = "This turn no longer accepts steering.") }
-                    return@launch
-                }
-                val action = com.dshandroid.app.data.queueActionObject(kind, newText)
-                val expected = if (kind == "edit") item.content else null
-                val accepted = withContext(Dispatchers.IO) { c.updateQueue(sessionId, itemId, action, expected) }
-                _state.update {
-                    it.copy(
-                        queueLoading = false,
-                        queueFeedback = if (accepted) "Host accepted the queue change." else "Host did not confirm the queue change.",
-                    )
-                }
-                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
-                if (fresh != null) _state.update { it.copy(queueSnapshot = fresh) }
-            } catch (e: Exception) {
-                _state.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Queue update failed (not retried)") }
-            }
-        }
-    }
+    fun updateQueueItem(sessionId: String, itemId: String, kind: String, newText: String? = null) =
+        chat.updateQueueItem(sessionId, itemId, kind, newText)
 
     /** B8: steers every queued item in order (snapshot order), one updateQueue each. */
-    fun steerAllQueued(sessionId: String) {
-        val c = client ?: return
-        _state.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
-        viewModelScope.launch {
-            try {
-                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
-                if (!snap.running) {
-                    _state.update { it.copy(queueLoading = false, queueFeedback = "No turn is running to steer into.") }
-                    return@launch
-                }
-                var acceptedCount = 0
-                for (item in snap.items.filter { it.placement == "queued" }) {
-                    val ok = runCatching {
-                        withContext(Dispatchers.IO) {
-                            c.updateQueue(sessionId, item.id, com.dshandroid.app.data.queueActionObject("steer"))
-                        }
-                    }.getOrDefault(false)
-                    if (ok) acceptedCount++
-                }
-                _state.update {
-                    it.copy(queueLoading = false, queueFeedback = "Host accepted $acceptedCount steered item(s).")
-                }
-                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
-                if (fresh != null) _state.update { it.copy(queueSnapshot = fresh) }
-            } catch (e: Exception) {
-                _state.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Steer failed (not retried)") }
-            }
-        }
-    }
+    fun steerAllQueued(sessionId: String) = chat.steerAllQueued(sessionId)
 
     /** B13: on-demand AI summary for an auto-review-denied approval (consent-gated in UI). */
-    fun explainApproval(sessionId: String, approvalId: String, reason: String?) {
-        val c = client ?: return
-        val key = "$sessionId:$approvalId"
-        if (!com.dshandroid.app.data.isAutoReviewDenial(reason)) {
-            _state.update { it.copy(approvalSummaryError = "AI summary is only available for auto-review denials.") }
-            return
-        }
-        _state.update { it.copy(approvalSummaryLoadingKey = key, approvalSummaryError = null) }
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.approvalSummary(sessionId, approvalId, null) } }
-                .onSuccess { summary ->
-                    _state.update {
-                        it.copy(
-                            approvalSummaryLoadingKey = null,
-                            approvalSummaries = if (summary == null) it.approvalSummaries
-                            else it.approvalSummaries + (key to summary),
-                        )
-                    }
-                }
-                .onFailure { e ->
-                    _state.update {
-                        it.copy(
-                            approvalSummaryLoadingKey = null,
-                            approvalSummaryError = (e.message ?: "Summary unavailable") +
-                                " — it may have cost tokens; not retried automatically.",
-                        )
-                    }
-                }
-        }
-    }
+    fun explainApproval(sessionId: String, approvalId: String, reason: String?) =
+        chat.explainApproval(sessionId, approvalId, reason)
 
     /** B9: submits the general feedback form (draft kept in the sheet on failure). */
     fun submitFeedback(
@@ -1673,42 +1400,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** B19: forks the open session at a recorded turn seq (decision action). */
-    fun forkTurnAt(sessionId: String, atSeq: Long) {
-        val c = client ?: return
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { c.forkSession(sessionId, atSeq) } }
-                .onSuccess {
-                    _state.update { it.copy(turnDiffActionFeedback = "Forked from seq $atSeq — see the new session in the list.") }
-                    refreshSessions()
-                }
-                .onFailure { e ->
-                    _state.update { it.copy(turnDiffActionFeedback = e.message ?: "Fork failed") }
-                }
-        }
-    }
+    fun forkTurnAt(sessionId: String, atSeq: Long) = chat.forkTurnAt(sessionId, atSeq)
 
     /**
      * B19 revert-ask: the host has no revert RPC, so the decision action asks
      * the agent (a normal prompt, single attempt) to revert the turn's files.
      */
-    fun askRevertTurn(sessionId: String, atSeq: Long, files: List<String>) {
-        val c = client ?: return
-        val fileList = files.take(20).joinToString("\n") { "- $it" }
-        val text = "Please revert the file changes from your turn ending at seq $atSeq" +
-            if (fileList.isNotEmpty()) ":\n$fileList" else "." +
-            "\nRestore those files to their state before that turn, then confirm what you changed."
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { c.prompt(sessionId, listOf(ContentBlock.Text(text)), mode = "queue") }
-            }.onSuccess {
-                _state.update { it.copy(turnDiffActionFeedback = "Asked the agent to revert that turn.") }
-            }.onFailure { e ->
-                _state.update { it.copy(turnDiffActionFeedback = (e.message ?: "Revert-ask failed") + " — not retried automatically.") }
-            }
-        }
-    }
+    fun askRevertTurn(sessionId: String, atSeq: Long, files: List<String>) =
+        chat.askRevertTurn(sessionId, atSeq, files)
 
-    fun clearTurnDiffActionFeedback() = _state.update { it.copy(turnDiffActionFeedback = null) }
+    fun clearTurnDiffActionFeedback() = chat.clearTurnDiffActionFeedback()
 
     /** B20: loads per-session cost insights for the open session. */
     fun loadSessionCost(sessionId: String) = support.loadSessionCost(sessionId)

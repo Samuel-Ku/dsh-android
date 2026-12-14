@@ -7,6 +7,8 @@ import com.dshandroid.app.data.AttachmentRef
 import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.ContentBlock
 import com.dshandroid.app.data.GatewayApi
+import com.dshandroid.app.data.goalRefId
+import com.dshandroid.app.data.goalRefRevision
 import com.dshandroid.app.data.ReasoningBlock
 import com.dshandroid.app.data.RealtimeFrame
 import com.dshandroid.app.data.OperationsExecutor
@@ -75,6 +77,35 @@ data class ChatSection(
     val exportError: String? = null,
     val sessionNoteText: String = "",
     val sessionNoteUpdatedAt: Long? = null,
+    // Step S3b: decision-zone state (answers, queue, permissions, subagents,
+    // turn diff, inbox, ops receipts) — defaults mirror AppUiState 1:1.
+    val approvalRows: List<com.dshandroid.app.ui.chat.ApprovalRow> = emptyList(),
+    val approvalSummaries: Map<String, String> = emptyMap(),
+    val approvalSummaryLoadingKey: String? = null,
+    val approvalSummaryError: String? = null,
+    val permissionCatalog: com.dshandroid.app.data.PermissionCatalog? = null,
+    val permissionLoading: Boolean = false,
+    val permissionError: String? = null,
+    val permissionFeedback: String? = null,
+    val queueSnapshot: com.dshandroid.app.data.QueueSnapshot? = null,
+    val queueLoading: Boolean = false,
+    val queueError: String? = null,
+    val queueFeedback: String? = null,
+    val subagentRows: List<com.dshandroid.app.ui.chat.SubagentRow> = emptyList(),
+    val subagentsLoading: Boolean = false,
+    val subagentsError: String? = null,
+    val turnChanges: com.dshandroid.app.data.TurnChanges? = null,
+    val turnChangesSeq: Long? = null,
+    val turnDiffText: String? = null,
+    val turnDiffLoading: Boolean = false,
+    val turnDiffError: String? = null,
+    val selectedDiffIndex: Int? = null,
+    val turnDiffActionFeedback: String? = null,
+    val inboxRows: List<com.dshandroid.app.ui.chat.InboxRow> = emptyList(),
+    val inboxLoading: Boolean = false,
+    val inboxError: String? = null,
+    val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
+    val checkingOpId: String? = null,
 )
 
 /** Rest-side session facts the chat transport seeds from (title/cwd/projections still live in the facade's sessions list until S4b). */
@@ -122,6 +153,33 @@ internal fun AppUiState.withChatSection(s: ChatSection): AppUiState = copy(
     exportError = s.exportError,
     sessionNoteText = s.sessionNoteText,
     sessionNoteUpdatedAt = s.sessionNoteUpdatedAt,
+    approvalRows = s.approvalRows,
+    approvalSummaries = s.approvalSummaries,
+    approvalSummaryLoadingKey = s.approvalSummaryLoadingKey,
+    approvalSummaryError = s.approvalSummaryError,
+    permissionCatalog = s.permissionCatalog,
+    permissionLoading = s.permissionLoading,
+    permissionError = s.permissionError,
+    permissionFeedback = s.permissionFeedback,
+    queueSnapshot = s.queueSnapshot,
+    queueLoading = s.queueLoading,
+    queueError = s.queueError,
+    queueFeedback = s.queueFeedback,
+    subagentRows = s.subagentRows,
+    subagentsLoading = s.subagentsLoading,
+    subagentsError = s.subagentsError,
+    turnChanges = s.turnChanges,
+    turnChangesSeq = s.turnChangesSeq,
+    turnDiffText = s.turnDiffText,
+    turnDiffLoading = s.turnDiffLoading,
+    turnDiffError = s.turnDiffError,
+    selectedDiffIndex = s.selectedDiffIndex,
+    turnDiffActionFeedback = s.turnDiffActionFeedback,
+    inboxRows = s.inboxRows,
+    inboxLoading = s.inboxLoading,
+    inboxError = s.inboxError,
+    opRows = s.opRows,
+    checkingOpId = s.checkingOpId,
 )
 
 private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String =
@@ -152,6 +210,12 @@ class ChatController(
     private val onLeaveSession: (sessionId: String, title: String) -> Unit,
     private val onRefreshSessions: () -> Unit,
     private val onRefreshPendingOps: () -> Unit,
+    // Step S3b decision-zone dependencies.
+    private val journal: com.dshandroid.app.data.cache.ApprovalJournal,
+    private val opsJournal: com.dshandroid.app.data.cache.OperationsJournal,
+    // ConfigStore is Context-bound (SharedPreferences); inbox key via provider.
+    private val inboxKeyProvider: () -> String,
+    private val onSessionsError: (String?) -> Unit,
 ) {
     private val _section = MutableStateFlow(ChatSection())
     val state: StateFlow<ChatSection> = _section.asStateFlow()
@@ -160,17 +224,6 @@ class ChatController(
     private var pendingExportBytes: ByteArray? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
-
-    /** Interim facade helpers for the S3b decision methods still in the VM. */
-    fun setChatError(message: String?) = _section.update { it.copy(chatError = message) }
-
-    fun removePendingQuestion(rpcId: String) =
-        _section.update { it.copy(pendingQuestions = it.pendingQuestions - rpcId) }
-
-    fun removePendingApproval(rpcId: String) =
-        _section.update { it.copy(pendingApprovals = it.pendingApprovals - rpcId) }
-
-    fun pendingApprovalToolName(rpcId: String): String? = _section.value.pendingApprovals[rpcId]?.toolName
 
     fun loadModels(sessionId: String) {
         val c = clientProvider() ?: return
@@ -697,6 +750,394 @@ class ChatController(
             _section.update { it.copy(sessionNoteUpdatedAt = note?.updatedAt?.takeIf { v -> v > 0 }) }
         }
     }
+
+    // ---------- decisions: approvals / questions (Step S3b) ----------
+
+    fun answerQuestion(rpcId: String, sessionId: String, answers: List<com.dshandroid.app.data.QuestionAnswer>) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(pendingQuestions = it.pendingQuestions - rpcId) }
+        val detail = answers.joinToString("; ") {
+            (it.selected + listOfNotNull(it.custom.takeIf { s -> s.isNotBlank() })).joinToString(", ")
+        }
+        scope.launch(Dispatchers.IO) {
+            journal.append(com.dshandroid.app.data.cache.ApprovalRecord(System.currentTimeMillis(), sessionId, "question", null, "answered", detail.take(600)))
+        }
+        scope.launch {
+            runCatching { c.respondQuestion(rpcId, sessionId, answers) }
+                .onFailure { e -> _section.update { it.copy(chatError = e.message) } }
+        }
+    }
+
+    fun decideApproval(rpcId: String, sessionId: String, approvalId: String, allowed: Boolean) {
+        val c = clientProvider() ?: return
+        val toolName = _section.value.pendingApprovals[rpcId]?.toolName
+        _section.update { it.copy(pendingApprovals = it.pendingApprovals - rpcId) }
+        scope.launch(Dispatchers.IO) {
+            journal.append(com.dshandroid.app.data.cache.ApprovalRecord(System.currentTimeMillis(), sessionId, "approval", toolName, if (allowed) "allowed-once" else "rejected", null))
+        }
+        scope.launch {
+            runCatching { c.respondApproval(rpcId, sessionId, approvalId, allowed) }
+                .onFailure { e -> _section.update { it.copy(chatError = e.message) } }
+        }
+    }
+
+    fun loadApprovalHistory() {
+        scope.launch(Dispatchers.IO) {
+            val rows = journal.load().map { com.dshandroid.app.ui.chat.ApprovalRow(it.ts, it.sessionId, it.kind, it.toolName, it.outcome, it.detail) }
+            _section.update { it.copy(approvalRows = rows) }
+        }
+    }
+
+    fun clearApprovalHistory() {
+        scope.launch(Dispatchers.IO) {
+            journal.clear()
+            _section.update { it.copy(approvalRows = emptyList()) }
+        }
+    }
+
+    /** B13: on-demand AI summary for an auto-review-denied approval (consent-gated in UI). */
+    fun explainApproval(sessionId: String, approvalId: String, reason: String?) {
+        val c = clientProvider() ?: return
+        val key = "$sessionId:$approvalId"
+        if (!com.dshandroid.app.data.isAutoReviewDenial(reason)) {
+            _section.update { it.copy(approvalSummaryError = "AI summary is only available for auto-review denials.") }
+            return
+        }
+        _section.update { it.copy(approvalSummaryLoadingKey = key, approvalSummaryError = null) }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.approvalSummary(sessionId, approvalId, null) } }
+                .onSuccess { summary ->
+                    _section.update {
+                        it.copy(
+                            approvalSummaryLoadingKey = null,
+                            approvalSummaries = if (summary == null) it.approvalSummaries
+                            else it.approvalSummaries + (key to summary),
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _section.update {
+                        it.copy(
+                            approvalSummaryLoadingKey = null,
+                            approvalSummaryError = (e.message ?: "Summary unavailable") +
+                                " — it may have cost tokens; not retried automatically.",
+                        )
+                    }
+                }
+        }
+    }
+
+    // ---------- decisions: operations receipts ----------
+
+    fun refreshPendingOps() {
+        scope.launch(Dispatchers.IO) {
+            val rows = opsJournal.loadActive(System.currentTimeMillis())
+                .map { com.dshandroid.app.ui.chat.OpRow(it.id, it.method, it.sessionId, it.createdAt, it.phase, it.receiptMissing) }
+            _section.update { it.copy(opRows = rows) }
+        }
+    }
+
+    fun checkPendingOp(id: String) {
+        val exec = opsExecutorProvider() ?: return
+        _section.update { it.copy(checkingOpId = id) }
+        scope.launch {
+            try {
+                exec.check(id)
+            } catch (e: Exception) {
+                _section.update { it.copy(chatError = e.message) }
+            } finally {
+                _section.update { it.copy(checkingOpId = null) }
+                refreshPendingOps()
+            }
+        }
+    }
+
+    fun dismissPendingOp(id: String) {
+        opsExecutorProvider()?.dismiss(id)
+        refreshPendingOps()
+    }
+
+    // ---------- decisions: fork / subagents / goal ----------
+
+    fun forkSession(sessionId: String) {
+        val c = clientProvider() ?: return
+        scope.launch {
+            runCatching { c.forkSession(sessionId) }
+                .onSuccess { newId -> onRefreshSessions(); openSession(newId) }
+                .onFailure { e -> onSessionsError(e.message) }
+        }
+    }
+
+    fun loadSubagents(parentSessionId: String) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(subagentsLoading = true, subagentsError = null) }
+        scope.launch {
+            runCatching { c.listSubagents(parentSessionId) }
+                .onSuccess { list ->
+                    _section.update { s ->
+                        s.copy(
+                            subagentsLoading = false,
+                            subagentRows = list.map { com.dshandroid.app.ui.chat.SubagentRow(it.id, it.label, it.activity, it.completed, it.mode, it.hasChildren) },
+                        )
+                    }
+                }
+                .onFailure { e -> _section.update { it.copy(subagentsLoading = false, subagentsError = e.message) } }
+        }
+    }
+
+    fun interruptSubagent(parentSessionId: String, childSessionId: String) {
+        val c = clientProvider() ?: return
+        scope.launch {
+            runCatching { c.interruptSubagent(parentSessionId, childSessionId) }
+                .onSuccess { loadSubagents(parentSessionId) }
+                .onFailure { e -> _section.update { it.copy(subagentsError = e.message) } }
+        }
+    }
+
+    fun goalAction(action: String) {
+        val c = clientProvider() ?: return
+        val s = _section.value
+        val sessionId = s.currentSessionId ?: return
+        scope.launch {
+            runCatching {
+                c.goalAction(sessionId, action, s.projections.goalRefId(), s.projections.goalRefRevision())
+            }.onFailure { e -> _section.update { it.copy(chatError = e.message) } }
+        }
+    }
+
+    // ---------- decisions: permissions / queue ----------
+
+    fun loadPermissionCatalog() {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(permissionLoading = true, permissionError = null) }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.permissionPresetsCatalog() } }
+                .onSuccess { catalog ->
+                    _section.update { it.copy(permissionCatalog = catalog, permissionLoading = false) }
+                }
+                .onFailure { e ->
+                    _section.update {
+                        it.copy(
+                            permissionCatalog = null, permissionLoading = false,
+                            permissionError = (e.message ?: "Catalog unavailable") +
+                                " — showing sandbox-mode fallback.",
+                        )
+                    }
+                }
+        }
+    }
+
+    /** B4: applies a preset via the `/permission <value>` slash command (web parity). */
+    fun setPermissionPreset(sessionId: String, value: String) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(permissionFeedback = "Switching to $value…") }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.sendCommand(sessionId, "/permission $value") } }
+                .onSuccess { submit ->
+                    val op = submit.operation
+                    if (submit.accepted && op != null) startCommandPoll(sessionId, "/permission $value", op)
+                    _section.update { it.copy(permissionFeedback = "Requested $value — watching for the host outcome.") }
+                }
+                .onFailure { e -> _section.update { it.copy(permissionFeedback = e.message ?: "Preset switch failed") } }
+        }
+    }
+
+    /** B8: loads the host prompt queue snapshot for the open session. */
+    fun loadQueue(sessionId: String) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(queueLoading = true, queueError = null) }
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }
+                .onSuccess { snap -> _section.update { it.copy(queueSnapshot = snap, queueLoading = false) } }
+                .onFailure { e -> _section.update { it.copy(queueLoading = false, queueError = e.message ?: "Queue unavailable") } }
+        }
+    }
+
+    /**
+     * B8: mutates one queue item (steer/remove/edit). Re-reads the snapshot
+     * first and sends the current content as expectedContent for edits, so a
+     * stale editor can never overwrite a changed item (host-queue parity).
+     */
+    fun updateQueueItem(sessionId: String, itemId: String, kind: String, newText: String? = null) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
+        scope.launch {
+            try {
+                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
+                val item = snap.items.firstOrNull { it.id == itemId }
+                if (item == null || !com.dshandroid.app.data.queueItemActionable(item)) {
+                    _section.update { it.copy(queueLoading = false, queueFeedback = "Item is no longer pending.") }
+                    return@launch
+                }
+                if (kind == "steer" && (item.placement != "queued" || !snap.running)) {
+                    _section.update { it.copy(queueLoading = false, queueFeedback = "This turn no longer accepts steering.") }
+                    return@launch
+                }
+                val action = com.dshandroid.app.data.queueActionObject(kind, newText)
+                val expected = if (kind == "edit") item.content else null
+                val accepted = withContext(Dispatchers.IO) { c.updateQueue(sessionId, itemId, action, expected) }
+                _section.update {
+                    it.copy(
+                        queueLoading = false,
+                        queueFeedback = if (accepted) "Host accepted the queue change." else "Host did not confirm the queue change.",
+                    )
+                }
+                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
+                if (fresh != null) _section.update { it.copy(queueSnapshot = fresh) }
+            } catch (e: Exception) {
+                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Queue update failed (not retried)") }
+            }
+        }
+    }
+
+    /** B8: steers every queued item in order (snapshot order), one updateQueue each. */
+    fun steerAllQueued(sessionId: String) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(queueLoading = true, queueFeedback = null, queueError = null) }
+        scope.launch {
+            try {
+                val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
+                if (!snap.running) {
+                    _section.update { it.copy(queueLoading = false, queueFeedback = "No turn is running to steer into.") }
+                    return@launch
+                }
+                var acceptedCount = 0
+                for (item in snap.items.filter { it.placement == "queued" }) {
+                    val ok = runCatching {
+                        withContext(Dispatchers.IO) {
+                            c.updateQueue(sessionId, item.id, com.dshandroid.app.data.queueActionObject("steer"))
+                        }
+                    }.getOrDefault(false)
+                    if (ok) acceptedCount++
+                }
+                _section.update {
+                    it.copy(queueLoading = false, queueFeedback = "Host accepted $acceptedCount steered item(s).")
+                }
+                val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
+                if (fresh != null) _section.update { it.copy(queueSnapshot = fresh) }
+            } catch (e: Exception) {
+                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Steer failed (not retried)") }
+            }
+        }
+    }
+
+    // ---------- decisions: file inbox ----------
+
+    fun loadInbox() {
+        val c = clientProvider() ?: return
+        val key = inboxKeyProvider()
+        _section.update { it.copy(inboxLoading = true, inboxError = null) }
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { c.inboxRegister(key, "DSH Android") }
+                val rows = withContext(Dispatchers.IO) { c.inboxList(key) }
+                _section.update { s ->
+                    s.copy(
+                        inboxLoading = false,
+                        inboxRows = rows.map { com.dshandroid.app.ui.chat.InboxRow(it.id, it.fileName, it.sizeBytes, it.phase) },
+                    )
+                }
+            } catch (e: Exception) {
+                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Inbox unavailable") }
+            }
+        }
+    }
+
+    fun receiveInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
+        val c = clientProvider() ?: return
+        val key = inboxKeyProvider()
+        _section.update { it.copy(inboxLoading = true, inboxError = null) }
+        scope.launch {
+            try {
+                val accepted = withContext(Dispatchers.IO) { c.inboxAccept(key, row.id) }
+                val bytes = withContext(Dispatchers.IO) { c.inboxDownload(row.id, accepted.ticket) }
+                if (accepted.sizeBytes > 0 && bytes.size.toLong() != accepted.sizeBytes) throw IllegalStateException("Size mismatch")
+                accepted.sha256?.let { expected ->
+                    val actual = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException("Checksum mismatch")
+                }
+                withContext(Dispatchers.IO) { saveToDownloads(accepted.fileName, bytes) }
+                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "downloaded") } }
+                _section.update { it.copy(inboxLoading = false, chatError = "Saved to Downloads: ${accepted.fileName}") }
+                loadInbox()
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "failed") } }
+                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Receive failed") }
+            }
+        }
+    }
+
+    fun rejectInbox(row: com.dshandroid.app.ui.chat.InboxRow) {
+        val c = clientProvider() ?: return
+        scope.launch {
+            runCatching { c.inboxReject(inboxKeyProvider(), row.id) }
+                .onSuccess { loadInbox() }
+                .onFailure { e -> _section.update { it.copy(inboxError = e.message) } }
+        }
+    }
+
+    // ---------- decisions: turn diff / fork / revert ----------
+
+    fun loadTurnChanges(sessionId: String, seq: Long) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(turnChanges = null, turnChangesSeq = seq, turnDiffText = null, selectedDiffIndex = null, turnDiffError = null, turnDiffLoading = true) }
+        scope.launch {
+            runCatching { c.changesSummary(sessionId, seq) }
+                .onSuccess { tc -> _section.update { it.copy(turnChanges = tc, turnDiffLoading = false) } }
+                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Changes unavailable") } }
+        }
+    }
+
+    fun loadTurnDiff(sessionId: String, seq: Long, index: Int) {
+        val c = clientProvider() ?: return
+        _section.update { it.copy(selectedDiffIndex = index, turnDiffText = null, turnDiffLoading = true, turnDiffError = null) }
+        scope.launch {
+            runCatching { c.changesDiff(sessionId, seq, index) }
+                .onSuccess { text -> _section.update { it.copy(turnDiffText = text, turnDiffLoading = false) } }
+                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Diff unavailable") } }
+        }
+    }
+
+    fun closeTurnDiffFile() = _section.update { it.copy(selectedDiffIndex = null, turnDiffText = null) }
+
+    /** B19: forks the open session at a recorded turn seq (decision action). */
+    fun forkTurnAt(sessionId: String, atSeq: Long) {
+        val c = clientProvider() ?: return
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { c.forkSession(sessionId, atSeq) } }
+                .onSuccess {
+                    _section.update { it.copy(turnDiffActionFeedback = "Forked from seq $atSeq — see the new session in the list.") }
+                    onRefreshSessions()
+                }
+                .onFailure { e ->
+                    _section.update { it.copy(turnDiffActionFeedback = e.message ?: "Fork failed") }
+                }
+        }
+    }
+
+    /**
+     * B19 revert-ask: the host has no revert RPC, so the decision action asks
+     * the agent (a normal prompt, single attempt) to revert the turn's files.
+     */
+    fun askRevertTurn(sessionId: String, atSeq: Long, files: List<String>) {
+        val c = clientProvider() ?: return
+        val fileList = files.take(20).joinToString("\n") { "- $it" }
+        val text = "Please revert the file changes from your turn ending at seq $atSeq" +
+            if (fileList.isNotEmpty()) ":\n$fileList" else "." +
+            "\nRestore those files to their state before that turn, then confirm what you changed."
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { c.prompt(sessionId, listOf(ContentBlock.Text(text)), mode = "queue") }
+            }.onSuccess {
+                _section.update { it.copy(turnDiffActionFeedback = "Asked the agent to revert that turn.") }
+            }.onFailure { e ->
+                _section.update { it.copy(turnDiffActionFeedback = (e.message ?: "Revert-ask failed") + " — not retried automatically.") }
+            }
+        }
+    }
+
+    fun clearTurnDiffActionFeedback() = _section.update { it.copy(turnDiffActionFeedback = null) }
 
     // ---------- realtime frame ingestion (chat part) ----------
 
