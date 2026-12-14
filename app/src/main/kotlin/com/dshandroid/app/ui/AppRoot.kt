@@ -244,16 +244,26 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         state.pendingQuestions.values.forEach { counts[it.sessionId] = (counts[it.sessionId] ?: 0) + 1 }
         counts
     }
-    val visibleSessions = remember(state.sessions, query, state.pinnedIds, state.archivedIds, state.showArchived) {
+    val visibleSessions = remember(state.sessions, query, state.archivedIds, state.showArchived) {
         val q = query.trim()
         val base = if (state.showArchived) state.sessions.filter { it.sessionId in state.archivedIds }
             else state.sessions.filter { it.sessionId !in state.archivedIds }
-        val filtered = if (q.isEmpty()) base
-            else base.filter {
-                it.title.contains(q, ignoreCase = true) || (it.cwd?.contains(q, ignoreCase = true) == true)
-            }
-        // Pinned first (stable within each group — VM already sorted by recency).
-        filtered.sortedByDescending { it.sessionId in state.pinnedIds }
+        if (q.isEmpty()) base
+        else base.filter {
+            it.title.contains(q, ignoreCase = true) || (it.cwd?.contains(q, ignoreCase = true) == true)
+        }
+    }
+    // Sessions grouped by workspace (collapsible headers); pinned first
+    // within each group. Reset collapse state on profile switch.
+    var collapsedGroups by remember(state.activeProfileId) { mutableStateOf<Set<String>>(emptySet()) }
+    val sessionRows = remember(visibleSessions, state.workspaces, state.pinnedIds, collapsedGroups, pendingBySession) {
+        com.dshandroid.app.data.buildSessionRows(
+            sessions = visibleSessions,
+            workspaces = state.workspaces,
+            pinnedIds = state.pinnedIds,
+            collapsedKeys = collapsedGroups,
+            pendingCounts = pendingBySession,
+        )
     }
     LaunchedEffect(Unit) { vm.refreshWorkspaces() }
     LaunchedEffect(query) { vm.searchHost(query) }
@@ -271,6 +281,11 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     label = { Text(if (attentionCount > 0) "Needs attention ($attentionCount)" else "Needs attention") },
                     selected = false,
                     onClick = { closeDrawerThen { attentionOpen = true } },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Refresh sessions") },
+                    selected = false,
+                    onClick = { closeDrawerThen { vm.refreshSessions() } },
                 )
                 NavigationDrawerItem(
                     label = { Text("Hosts overview") },
@@ -350,12 +365,10 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { drawerScope.launch { drawerState.open() } }) { Text("☰") }
                 },
                 actions = {
-                    TextButton(onClick = { attentionOpen = true }) {
-                        Text(if (attentionCount > 0) "◉ $attentionCount" else "◉")
-                    }
+                    // Topbar intentionally minimal: attention (◉), refresh (↻)
+                    // and settings (⚙) live in the drawer — refresh is also
+                    // pull-to-refresh on the list below.
                     TextButton(onClick = { createOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sessions_new)) }
-                    TextButton(onClick = { vm.refreshSessions() }) { Text("↻") }
-                    TextButton(onClick = { disconnectConfirm = true }) { Text("⚙") }
                 },
             )
         },
@@ -415,30 +428,81 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                   onRefresh = { vm.refreshSessions() },
               ) {
                 LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(visibleSessions, key = { it.sessionId }, contentType = { "session" }) { session ->
-                        Card(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(session.sessionId) }) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
-                                    Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
-                                    pendingBySession[session.sessionId]?.takeIf { it > 0 }?.let { count ->
-                                        Text("● $count", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                                    }
-                                    if (session.sessionId in state.archivedIds) {
-                                        TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text("Unarchive") }
-                                    } else {
-                                        TextButton(onClick = { vm.togglePin(session.sessionId) }) {
-                                            Text(if (session.sessionId in state.pinnedIds) "📌" else "📍")
+                    items(
+                        sessionRows,
+                        key = { row ->
+                            when (row) {
+                                is com.dshandroid.app.data.SessionListRow.Header -> "h:${row.key}"
+                                is com.dshandroid.app.data.SessionListRow.Item -> "s:${row.session.sessionId}"
+                            }
+                        },
+                        contentType = { row ->
+                            when (row) {
+                                is com.dshandroid.app.data.SessionListRow.Header -> "group-header"
+                                is com.dshandroid.app.data.SessionListRow.Item -> "session"
+                            }
+                        },
+                    ) { row ->
+                        when (row) {
+                            is com.dshandroid.app.data.SessionListRow.Header -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable {
+                                            collapsedGroups = if (row.key in collapsedGroups) collapsedGroups - row.key
+                                            else collapsedGroups + row.key
                                         }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                ) {
+                                    Text(if (row.collapsed) "▸ " else "▾ ")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(row.title, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text(
+                                            listOfNotNull(
+                                                row.subtitle.takeIf { it.isNotBlank() },
+                                                "${row.count} sessions" + if (row.runningCount > 0) " · ${row.runningCount} running" else "",
+                                            ).joinToString("  •  "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (row.pendingCount > 0) {
+                                        Text("● ${row.pendingCount}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                    }
+                                    row.workspaceId?.let { wsId ->
+                                        TextButton(onClick = { vm.createSession(wsId) }) { Text("+ New") }
                                     }
                                 }
-                                val whenText = remember(session.updatedAt, session.createdAt) {
-                                    formatTime(maxOf(session.updatedAt, session.createdAt))
+                            }
+                            is com.dshandroid.app.data.SessionListRow.Item -> {
+                                val session = row.session
+                                Card(modifier = Modifier.fillMaxWidth().clickable { vm.openSession(session.sessionId) }) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (session.running) Text("● ", color = MaterialTheme.colorScheme.primary)
+                                            Text(session.title.ifBlank { "Untitled session" }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 2)
+                                            pendingBySession[session.sessionId]?.takeIf { it > 0 }?.let { count ->
+                                                Text("● $count", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                            }
+                                            if (session.sessionId in state.archivedIds) {
+                                                TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text("Unarchive") }
+                                            } else {
+                                                TextButton(onClick = { vm.togglePin(session.sessionId) }) {
+                                                    Text(if (session.sessionId in state.pinnedIds) "📌" else "📍")
+                                                }
+                                            }
+                                        }
+                                        val whenText = remember(session.updatedAt, session.createdAt) {
+                                            formatTime(maxOf(session.updatedAt, session.createdAt))
+                                        }
+                                        Text(
+                                            listOfNotNull(whenText, session.cwd?.takeIf { it.isNotBlank() }).joinToString("  •  "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
                                 }
-                                Text(
-                                    listOfNotNull(whenText, session.cwd?.takeIf { it.isNotBlank() }).joinToString("  •  "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
                             }
                         }
                     }

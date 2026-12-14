@@ -921,3 +921,78 @@ fun compareVersions(a: String, b: String): Int {
 
 fun isNewerVersion(current: String, latest: String): Boolean =
   compareVersions(latest, current) > 0
+
+// ---------------------------------------------------------------------------
+// Sessions home: grouping by workspace (B17 follow-up)
+// ---------------------------------------------------------------------------
+
+/** Row model for the grouped sessions home list. */
+sealed interface SessionListRow {
+  /** Collapsible workspace group header. [workspaceId] is null for cwd-only groups. */
+  data class Header(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val count: Int,
+    val runningCount: Int,
+    val pendingCount: Int,
+    val workspaceId: String?,
+    val collapsed: Boolean,
+  ) : SessionListRow
+
+  data class Item(val session: SessionSummary) : SessionListRow
+}
+
+/** Stable group identity: workspaceId, else cwd path, else the no-workspace bucket. */
+fun sessionGroupKey(session: SessionSummary): String =
+  session.workspaceId ?: session.cwd?.let { "cwd:$it" } ?: "__none__"
+
+/**
+ * Builds header/item rows for the sessions home: sessions grouped by
+ * workspace (groups ordered by most recent activity), pinned sessions first
+ * within each group (stable, preserving recency inside each partition), and
+ * collapsed groups rendering only their header. [pendingCounts] maps
+ * sessionId to pending approvals/questions for the header badge.
+ */
+fun buildSessionRows(
+  sessions: List<SessionSummary>,
+  workspaces: List<Workspace>,
+  pinnedIds: Set<String>,
+  collapsedKeys: Set<String>,
+  pendingCounts: Map<String, Int> = emptyMap(),
+): List<SessionListRow> {
+  if (sessions.isEmpty()) return emptyList()
+  val pathById = workspaces.associate { it.workspaceId to it.path }
+  val groups = sessions.groupBy { sessionGroupKey(it) }
+  val ordered = groups.entries.sortedByDescending { (_, inGroup) ->
+    inGroup.maxOf { maxOf(it.updatedAt, it.createdAt) }
+  }
+  val rows = mutableListOf<SessionListRow>()
+  for ((key, inGroup) in ordered) {
+    val first = inGroup.first()
+    val path = first.workspaceId?.let { pathById[it] } ?: first.cwd
+    val workspaceId = first.workspaceId
+      ?: path?.let { p ->
+        val normalized = p.trimEnd('/', '\\')
+        workspaces.firstOrNull { it.path.trimEnd('/', '\\') == normalized }?.workspaceId
+      }
+    val title = path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+      ?: path?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
+      ?: "No workspace"
+    rows += SessionListRow.Header(
+      key = key,
+      title = title,
+      subtitle = path.orEmpty(),
+      count = inGroup.size,
+      runningCount = inGroup.count { it.running },
+      pendingCount = inGroup.sumOf { pendingCounts[it.sessionId] ?: 0 },
+      workspaceId = workspaceId,
+      collapsed = key in collapsedKeys,
+    )
+    if (key !in collapsedKeys) {
+      val sorted = inGroup.sortedByDescending { it.sessionId in pinnedIds }
+      rows += sorted.map { SessionListRow.Item(it) }
+    }
+  }
+  return rows
+}

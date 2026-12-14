@@ -348,4 +348,77 @@ class BacklogModelsTest {
     assertEquals(0, compareVersions("1.2.0", "v1.2.0"))
     assertTrue(compareVersions("1.10.0", "1.9.0") > 0)
   }
+
+  // -- Sessions home grouping by workspace ---------------------------------------
+
+  private fun session(
+    id: String,
+    workspaceId: String? = null,
+    cwd: String? = null,
+    running: Boolean = false,
+    updatedAt: Long = 0L,
+    createdAt: Long = 0L,
+  ) = SessionSummary(
+    sessionId = id, title = "t-$id", cwd = cwd, workspaceId = workspaceId,
+    running = running, blank = false, origin = null,
+    createdAt = createdAt, updatedAt = updatedAt,
+  )
+
+  @Test fun sessionRowsGroupByWorkspaceOrderedByRecency() {
+    val workspaces = listOf(Workspace("w1", "/home/u/proj-one"), Workspace("w2", "/home/u/proj-two"))
+    val sessions = listOf(
+      session("a", workspaceId = "w1", updatedAt = 100),
+      session("b", workspaceId = "w2", updatedAt = 300, running = true),
+      session("c", workspaceId = "w1", updatedAt = 200),
+      session("d", cwd = "/elsewhere", updatedAt = 50),
+      session("e", updatedAt = 10),
+    )
+    val rows = buildSessionRows(sessions, workspaces, pinnedIds = setOf("c"), collapsedKeys = emptySet())
+    val headers = rows.filterIsInstance<SessionListRow.Header>()
+    // w2 most recent activity (300) first, then w1 (200), cwd group (50), none (10).
+    assertEquals(listOf("w2", "w1", "cwd:/elsewhere", "__none__"), headers.map { it.key })
+    assertEquals("proj-two", headers[0].title)
+    assertEquals("/home/u/proj-two", headers[0].subtitle)
+    assertEquals("w2", headers[0].workspaceId)
+    assertEquals(1, headers[0].runningCount)
+    assertEquals(2, headers[1].count)
+    assertEquals("No workspace", headers[3].title)
+    // Pinned first within the group (stable otherwise).
+    val w1Index = rows.indexOf(headers[1])
+    val w1Items = rows.subList(w1Index + 1, rows.size)
+      .takeWhile { it is SessionListRow.Item }
+      .filterIsInstance<SessionListRow.Item>().map { it.session.sessionId }
+    assertEquals(listOf("c", "a"), w1Items)
+  }
+
+  @Test fun sessionRowsCollapsedGroupRendersHeaderOnly() {
+    val sessions = listOf(
+      session("a", workspaceId = "w1", updatedAt = 10),
+      session("b", workspaceId = "w1", updatedAt = 20),
+    )
+    val rows = buildSessionRows(sessions, emptyList(), emptySet(), collapsedKeys = setOf("w1"))
+    assertEquals(1, rows.size)
+    val header = rows.single() as SessionListRow.Header
+    assertTrue(header.collapsed)
+    assertEquals(2, header.count)
+    assertEquals("w1", header.workspaceId)
+  }
+
+  @Test fun sessionRowsPendingCountsAndCwdWorkspaceResolution() {
+    val workspaces = listOf(Workspace("w9", "/work/nine"))
+    val sessions = listOf(
+      session("a", cwd = "/work/nine", updatedAt = 5),
+      session("b", cwd = "/work/nine", updatedAt = 6),
+    )
+    val rows = buildSessionRows(sessions, workspaces, emptySet(), emptySet(), pendingCounts = mapOf("a" to 2, "b" to 1))
+    val header = rows.first() as SessionListRow.Header
+    assertEquals(3, header.pendingCount)
+    // cwd-only group resolves back to the registered workspace id for the + action.
+    assertEquals("w9", header.workspaceId)
+    assertEquals("nine", header.title)
+  }
+
+  @Test fun sessionRowsEmptyInput() {
+    assertTrue(buildSessionRows(emptyList(), emptyList(), emptySet(), emptySet()).isEmpty())
+  }
 }

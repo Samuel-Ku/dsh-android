@@ -91,7 +91,7 @@ Implemented end-to-end (data seam `GatewayApi`/`GatewayClient` + parsers in
 | B12 | Task board + teams board (workspace-scoped, read-only, session deep-links). |
 | B13 | Approval AI summary — **shape correction**: POST `/remote/api/approval-summary` per approval (consent-gated, auto-review denials only), not a GET aggregate. |
 | B16 | File browser: POST /fs/mkdir (New folder) + GET /fs/preview sheet with Save via /fs/file. |
-| B17 | Workbench: GET/bind/unbind + client-local profile-scoped reorder (projects/sessions, ↑↓). |
+| B17 | Workbench: GET/bind/unbind + client-local profile-scoped reorder (projects/sessions, ↑↓). Follow-up: the sessions home also groups sessions by workspace with collapsible headers (pinned first in-group, per-group +New), and the surplus topbar buttons (attention/refresh/settings) moved into the drawer. |
 | B18 | Hosts overview: per-profile probe (reachable/auth/latency/sessions) + switch; pull-to-refresh on sessions; edge-swipe drawer (B24). |
 | B19 | Turn-diff decision actions: Fork from here (fork at seq) + Ask agent to revert (prompt; host has no revert RPC). |
 | B20 | Per-session cost insights (`/remote/api/insights/cost?sessionId=`): session/today/balance/plans/7-day ledger. |
