@@ -454,6 +454,27 @@ docs і трекер актуальні.
 
 ---
 
+## Post-1.4.0 backlog: upstream-gap steps (додано 2026-12-14 аналізом deepseek-harness)
+
+Повний аналіз: `docs/UPSTREAM-GAP-ANALYSIS.md`. Ці кроки йдуть ПІСЛЯ S8 (1.4.0)
+і не блокують cut-line 1.4.0. Кожен = окрема задача в трекері (issue #13–#19,
+`ready-for-agent`, самодостатні бріфи там); тут — лише вузли графа й ролі.
+
+| Step | Зміст | Issue | Залежить від | Tier |
+|---|---|---|---|---|
+| S9 | Composer @-резолюція через хост (fileReferences + sessionMentions) | #13 | — | default |
+| S10 | Воркспейси: rename/delete/reorder-sync | #14 | — | default |
+| S11 | Model settings read-only (providers/describe/credentials presence) | #15 | — | default |
+| S12 | Model settings edit (mutate/credentials/discover) | #16 | S11 + boundary-рішення власника в PR | default |
+| S13 | Plugin market read-only + host.describe + /diagnostics | #17 | — | default |
+| S14 | Handoff continue + context detail шит | #18 | — | default |
+| S15 | Read-aloud on-device TTS | #19 | — | default |
+
+S9–S15 між собою паралельні лише в непересічних файлах (composer vs settings vs
+діагностика); спільні `AppViewModel.kt`/`ChatScreen.kt` — серійно за lead (як S2–S4).
+Недоступне на поточному хості (`commands.list`, `schedule.catalog`,
+`schedule.deliveryLimits` → not found) задачею НЕ стає — перегляд лише коли хост віддасть.
+
 ## Plan mutation protocol
 
 - Крок ділиться/пропускається/переставляється лише з записом у цю секцію
@@ -468,3 +489,6 @@ docs і трекер актуальні.
 - 2026-12-14: v2 — враховано C1–C8, M1–M10 (артефакт-правило, пінена архітектура +
   таблиця методів, ізольований S1, crash-safe S5, серійні S6→S7 & S6 перед S5,
   дроблення S3/S4, S0-спека одразу, cut-line, точні команди, ранбук).
+- 2026-12-14: upstream-gap аналіз (`docs/UPSTREAM-GAP-ANALYSIS.md`, клон
+  deepseek-harness + живі curl-шейпи) → додано post-1.4.0 кроки S9–S15,
+  задачі #13–#19 у трекері. Cut-line 1.4.0 не змінено.
