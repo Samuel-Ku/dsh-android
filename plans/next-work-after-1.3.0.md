@@ -540,4 +540,7 @@ S9–S15 між собою паралельні лише в непересічн
   goal, permissions+queue, inbox, turn-diff+fork/revert — у ChatController;
   тимчасові хелпери S3a прибрані. Тести: decide, explain-gating, queue steer
   sequence, permission switch через sendCommand+poll (ChatControllerTest 7/7,
-  suite 382). Smoke S3a+S3b — після відновлення dragonborn (див. PR #25/#26).
+  suite 382). Smoke S3a+S3b виконано після відновлення dragonborn:
+  throwaway-сесія (OK-reply без тулів — send+frame ingestion), Files
+  browser, Permission/Prompt queue/Session note шити — PASS; сесію
+  заархівовано після smoke (archived 14→15).
