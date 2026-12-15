@@ -112,6 +112,6 @@ existing long-tail.
 | VM split (S2–S4b, issue #3) | **Done.** `AppViewModel` is a facade: `combine(rest, support, chat, connection, sessions)` + init + delegations + `attentionInbox()`. Controllers own section `StateFlow`s; `client` lives only in `ConnectionController`. |
 | Keystore tokens (S5) | Shipped 1.3.0; 1.4.0 deletes `.plain-backup` files on first verified encrypted read per store (kept when any secret is plain/undecryptable). |
 | Lint (S6) | 0 errors, CI gate on. |
-| i18n (S7) | All `ui/chat/*.kt` sheet strings extracted: 571 EN + 571 UK resources. Remaining EN: `AppRoot.kt` (68 literals) and controller status messages (~131; need message-resolver seam). |
+| i18n (S7 + follow-ups) | All `ui/chat/*.kt` sheet strings extracted (S7), then `AppRoot.kt` strings and controller status messages via a `MessageLocalizer` seam (post-1.4.0, PR #31): 752 EN + 752 UK resources. Remaining EN by design: diagnostics report body, agent prompt texts, host exception passthrough, LAN error codes. |
 | B25 (#22) | Still blocked upstream; spec in `docs/B25-UPSTREAM-SPEC.md`. |
 | Context detail (#23) | Open, gateway-side: `/api/dsh-context/detail` excluded from gateway modern proxy (host route exists). Sheet degrades gracefully; not a client bug. |

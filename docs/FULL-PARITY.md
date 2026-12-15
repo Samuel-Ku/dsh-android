@@ -63,7 +63,8 @@ batch plan at the end. Line counts are reference-repo lines.
 > verified encrypted read in 1.4.0. i18n: every `ui/chat` sheet string
 > extracted to EN+UK resources (571 per locale); remaining EN surfaces
 > are `AppRoot` home/drawer strings and controller-produced status
-> messages (need a typed message-resolver seam). Lint gate enabled in
+> messages (need a typed message-resolver seam; both closed post-1.4.0
+> via `MessageLocalizer`, shipped in 1.4.1). Lint gate enabled in
 > CI (0 errors). 382 unit tests green. B25 remains blocked upstream
 > (spec: `docs/B25-UPSTREAM-SPEC.md`, issue #22); context-detail sheet
 > degrades gracefully while the gateway route is 404 (issue #23,
