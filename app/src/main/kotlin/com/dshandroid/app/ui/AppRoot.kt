@@ -632,35 +632,35 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         val h = state.lastHealth
         val p = state.lastProbe
         val rows = listOf(
-            com.dshandroid.app.ui.chat.DiagRow("Gateway", state.config?.baseUrl ?: "?", null),
-            com.dshandroid.app.ui.chat.DiagRow("Profile", state.profiles.firstOrNull { it.id == state.activeProfileId }?.name ?: "?", null),
-            com.dshandroid.app.ui.chat.DiagRow("Gateway version", h?.version ?: "?", h?.version != null),
-            com.dshandroid.app.ui.chat.DiagRow("Status", h?.status ?: "?", h?.status == "ready"),
-            com.dshandroid.app.ui.chat.DiagRow("Upstream (DSH)", h?.upstreamOk?.toString() ?: "?", h?.upstreamOk),
-            com.dshandroid.app.ui.chat.DiagRow("Events mux", h?.muxConnected?.toString() ?: "?", h?.muxConnected),
-            com.dshandroid.app.ui.chat.DiagRow("Events host", h?.hostConnected?.toString() ?: "?", h?.hostConnected),
-            com.dshandroid.app.ui.chat.DiagRow("Operations receipts", h?.operationsSupported?.toString() ?: "?", h?.operationsSupported),
-            com.dshandroid.app.ui.chat.DiagRow("Auth probe", p?.authOk?.toString() ?: "?", p?.authOk),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_gateway), state.config?.baseUrl ?: "?", null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_profile), state.profiles.firstOrNull { it.id == state.activeProfileId }?.name ?: "?", null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_gateway_version), h?.version ?: "?", h?.version != null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_status), h?.status ?: "?", h?.status == "ready"),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_upstream), h?.upstreamOk?.toString() ?: "?", h?.upstreamOk),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_events_mux), h?.muxConnected?.toString() ?: "?", h?.muxConnected),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_events_host), h?.hostConnected?.toString() ?: "?", h?.hostConnected),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_operations_receipts), h?.operationsSupported?.toString() ?: "?", h?.operationsSupported),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_auth_probe), p?.authOk?.toString() ?: "?", p?.authOk),
             com.dshandroid.app.ui.chat.DiagRow(
-                "Token storage",
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_token_storage),
                 state.tokenStorageText ?: "?",
                 state.tokenStorageText?.startsWith("Keystore"),
             ),
-            com.dshandroid.app.ui.chat.DiagRow("Latency", if (p == null || p.latencyMs < 0) "?" else "${p.latencyMs} ms", p?.reachable),
-            com.dshandroid.app.ui.chat.DiagRow("Realtime", if (state.realtimeConnected) "connected" else "disconnected", state.realtimeConnected),
-            com.dshandroid.app.ui.chat.DiagRow("Last frame", state.realtimeLastFrameAt?.let { "${(System.currentTimeMillis() - it) / 1000}s ago" } ?: "never", null),
-            com.dshandroid.app.ui.chat.DiagRow("Sessions", "${state.sessions.size} (cached ${state.diagCachedSessions})", null),
-            com.dshandroid.app.ui.chat.DiagRow("Cached events (current)", state.diagCachedEvents.toString(), null),
-            com.dshandroid.app.ui.chat.DiagRow("Pending operations", state.diagPendingOps.toString(), state.diagPendingOps == 0),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_latency), if (p == null || p.latencyMs < 0) "?" else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_latency_ms, p.latencyMs), p?.reachable),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_realtime), if (state.realtimeConnected) androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_connected) else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_disconnected), state.realtimeConnected),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_last_frame), state.realtimeLastFrameAt?.let { androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_seconds_ago, (System.currentTimeMillis() - it) / 1000) } ?: androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_never), null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_nav_sessions), androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_sessions_cached, state.sessions.size, state.diagCachedSessions), null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_cached_events), state.diagCachedEvents.toString(), null),
+            com.dshandroid.app.ui.chat.DiagRow(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_pending_ops), state.diagPendingOps.toString(), state.diagPendingOps == 0),
             com.dshandroid.app.ui.chat.DiagRow(
-                "Host tokens (7d)",
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_host_tokens_7d),
                 state.hostStats.sumOf { it.tokensTotal }.toString(),
                 null,
             ),
             com.dshandroid.app.ui.chat.DiagRow(
-                "Plugins",
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_nav_plugins),
                 if (state.plugins.isEmpty()) "?"
-                else "${state.plugins.size} installed · ${state.plugins.count { it.enabled }} enabled",
+                else androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_plugins_installed, state.plugins.size, state.plugins.count { it.enabled }),
                 state.plugins.any { it.enabled },
             ),
             com.dshandroid.app.ui.chat.DiagRow(
@@ -674,7 +674,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 state.dshAdminText != null,
             ),
             com.dshandroid.app.ui.chat.DiagRow(
-                "Host cost (7d)",
+                androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.i18n_diag_host_cost_7d),
                 state.hostStats.mapNotNull { it.costText?.toDoubleOrNull() }.takeIf { it.isNotEmpty() }
                     ?.sum()?.let { "%.4f".format(it) } ?: "?",
                 null,

@@ -1267,14 +1267,14 @@ private fun Composer(
                     .combinedClickable(
                         enabled = !state.sending && !preparing,
                         onClickLabel = "Send (queue)",
-                        onLongClickLabel = "Send now (steer)",
+                        onLongClickLabel = stringResource(R.string.i18n_send_now_steer),
                         onClick = { sendCurrent("queue") },
                         onLongClick = { sendCurrent("steer") },
                     )
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(
-                    if (state.sending) "…" else "Send",
+                    if (state.sending) "…" else stringResource(R.string.i18n_send_word),
                     color = if (!state.sending && !preparing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelLarge,
                 )
