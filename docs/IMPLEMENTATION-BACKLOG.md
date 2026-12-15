@@ -64,8 +64,9 @@ Priority key: **P1** daily-value/small, **P2** real feature work,
 - Real-PTY terminal, multiplayer co-steering, cloud-VM execution,
   walkthrough videos: not stealable (no host protocol), per OTHER-HARNESSES.
 - GenUI `echart` raw option objects: safe text fallback by design.
-- Token at rest in plain private prefs (Keystore hardening is a separate
-  security-hardening item, not a parity gap).
+- ~~Token at rest in plain private prefs~~ — done: Keystore-encrypted
+  tokens shipped in 1.3.0 (S5); plain backup files are deleted on the
+  first verified encrypted read in 1.4.0.
 
 ## Suggested order
 
@@ -103,3 +104,14 @@ Implemented end-to-end (data seam `GatewayApi`/`GatewayClient` + parsers in
 Deliberate boundaries unchanged (admin writes desktop-side, GenUI echart
 fallback, i18n long-tail). New strings are EN-only, consistent with the
 existing long-tail.
+
+## Implementation status (2026-12-15, 1.4.0)
+
+| Area | Outcome |
+|---|---|
+| VM split (S2–S4b, issue #3) | **Done.** `AppViewModel` is a facade: `combine(rest, support, chat, connection, sessions)` + init + delegations + `attentionInbox()`. Controllers own section `StateFlow`s; `client` lives only in `ConnectionController`. |
+| Keystore tokens (S5) | Shipped 1.3.0; 1.4.0 deletes `.plain-backup` files on first verified encrypted read per store (kept when any secret is plain/undecryptable). |
+| Lint (S6) | 0 errors, CI gate on. |
+| i18n (S7) | All `ui/chat/*.kt` sheet strings extracted: 571 EN + 571 UK resources. Remaining EN: `AppRoot.kt` (68 literals) and controller status messages (~131; need message-resolver seam). |
+| B25 (#22) | Still blocked upstream; spec in `docs/B25-UPSTREAM-SPEC.md`. |
+| Context detail (#23) | Open, gateway-side: `/api/dsh-context/detail` excluded from gateway modern proxy (host route exists). Sheet degrades gracefully; not a client bug. |

@@ -9,7 +9,8 @@ import java.util.UUID
 /** Persists the gateway connection config (base URL + token + stable client id).
  *  Token and inbox key are encrypted at rest via [TokenVault] (`enc:v1:`
  *  values) when a Keystore cipher is available; legacy plain values migrate
- *  on first load with a one-release plain backup file kept alongside. */
+ *  on first load. The migration-time plain backup file is dropped on the
+ *  first verified encrypted read (1.4.0). */
 class ConfigStore(
     context: Context,
     private val vault: TokenVault = TokenVault.production(),
@@ -28,7 +29,25 @@ class ConfigStore(
         val clientId = prefs.getString(KEY_CLIENT_ID, null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString(KEY_CLIENT_ID, it).apply()
         }
+        deletePlainBackupIfVerified()
         return Config(baseUrl = base, token = token, clientId = clientId)
+    }
+
+    /**
+     * 1.4.0: drop the one-release plain backup once the migration flag is set
+     * and every stored secret is encrypted and decryptable. Any plain or
+     * undecryptable secret keeps the backup.
+     */
+    private fun deletePlainBackupIfVerified() {
+        if (!backupFile.exists()) return
+        if (!prefs.getBoolean(KEY_VAULT_MIGRATED, false)) return
+        val token = prefs.getString(KEY_TOKEN, null).orEmpty()
+        val inbox = prefs.getString(KEY_INBOX_KEY, null).orEmpty()
+        val tokenOk = token.isBlank() || (vault.isEncrypted(token) && vault.decryptField(token) != null)
+        val inboxOk = inbox.isBlank() || (vault.isEncrypted(inbox) && vault.decryptField(inbox) != null)
+        if (tokenOk && inboxOk && (vault.isEncrypted(token) || vault.isEncrypted(inbox))) {
+            runCatching { backupFile.delete() }
+        }
     }
 
     /** Current at-rest state of the stored token (never triggers migration). */

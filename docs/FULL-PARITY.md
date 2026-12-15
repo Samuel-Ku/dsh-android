@@ -51,8 +51,23 @@ batch plan at the end. Line counts are reference-repo lines.
 > identity, phased-save partial reporting) kept, internals ours.
 >
 > Full verified gap list with priorities: `docs/IMPLEMENTATION-BACKLOG.md`.
-> gaps are unchanged: admin write actions stay desktop-side, full i18n long-tail,
-> GenUI echart raw-option fallback, token-at-rest hardening (Keystore).
+> gaps are unchanged: admin write actions stay desktop-side,
+> GenUI echart raw-option fallback. i18n long-tail reduced (see 1.4.0 update).
+
+> **Update (1.4.0):** VM split complete — `AppViewModel` is a facade over
+> `SupportController`/`ChatController`/`ConnectionController`/
+> `SessionsController` section flows (issue #3 closed in S4b); first
+> controller unit tests (`ChatControllerTest`, fake `GatewayApi`).
+> Tokens at rest encrypted via Android Keystore (`enc:v1:`, shipped in
+> 1.3.0); the one-release plain backup files are deleted on the first
+> verified encrypted read in 1.4.0. i18n: every `ui/chat` sheet string
+> extracted to EN+UK resources (571 per locale); remaining EN surfaces
+> are `AppRoot` home/drawer strings and controller-produced status
+> messages (need a typed message-resolver seam). Lint gate enabled in
+> CI (0 errors). 382 unit tests green. B25 remains blocked upstream
+> (spec: `docs/B25-UPSTREAM-SPEC.md`, issue #22); context-detail sheet
+> degrades gracefully while the gateway route is 404 (issue #23,
+> gateway-side fix).
 
 ## 1. Every `public/*.js` module (62 files)
 
@@ -110,7 +125,7 @@ batch plan at the end. Line counts are reference-repo lines.
 | `plugin.js` (228) | Plugin quick-status panel (`/remote/admin/api`) | missing | `/remote/admin/api` | 5 | Status card row in diagnostics screen |
 | `extensions.js` (215) | Optional plugin views + session actions | missing | plugin endpoints | 7 | Sandboxed declarative extension slots only; session actions via typed intents |
 | `theme.js` (169) | Skin system (`html[data-theme]`, localStorage priority) | missing | none | 5 | DataStore-persisted Material seeds + dynamic color; system dark/light followed properly |
-| `i18n.js` (57) | String table + `t()` | partial — EN strings hardcoded in UI | none | 5 | `strings.xml` per locale (EN/UK/ES targets); code identifiers stay English |
+| `i18n.js` (57) | String table + `t()` | partial — all `ui/chat` sheet strings localized EN+UK (571 resources, 1.4.0); `AppRoot` home/drawer strings and controller-produced status messages remain EN (follow-up) | none | 5 | `strings.xml` per locale (EN/UK/ES targets); code identifiers stay English |
 | `link-check.js` (109) | Active overview link checks reusing WS policy | partial — `health()`/`authProbe()` cover it | `/health`, `events.poll` check | 5 | Reachability state from the single realtime engine — no extra heartbeat frames |
 | `motion.js` (557) | GSAP motion layer, reduced-motion support | missing (default Compose animations) | none | 5 | Compose animation APIs + `Settings.Global.ANIMATOR_DURATION_SCALE` respect; list relayout animations only where they aid tracking |
 | `morphicons-init.js` (41) | Morphing icon init | missing | none | 7 | Vector drawable crossfade/morph states natively; skip if it adds no clarity |

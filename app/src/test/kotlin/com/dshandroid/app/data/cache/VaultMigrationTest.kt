@@ -38,8 +38,9 @@ class VaultMigrationTest {
     val stored = file.readText()
     assertTrue(stored.contains("enc:v1:"))
     assertFalse(stored.contains("secret-token-1"))
-    assertTrue(File(d, "profiles.json.plain-backup").readText().contains("secret-token-1"))
-    assertEquals(VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP, migrated.vaultStatus())
+    // 1.4.0: plain backup is deleted on the first verified encrypted read.
+    assertFalse(File(d, "profiles.json.plain-backup").exists())
+    assertEquals(VaultStatus.KEYSTORE, migrated.vaultStatus())
 
     // Second load is stable (no re-migration loop) and values survive.
     assertEquals("secret-token-1", ProfilesStore(d, fakeVault).load().single().token)
@@ -49,12 +50,32 @@ class VaultMigrationTest {
     val d = dir("profiles-bad")
     val plain = ProfilesStore(d, noVault)
     plain.save(listOf(GatewayProfile("id1", "Default", "http://h:8788", "secret-token-1", "c1")))
-    ProfilesStore(d, fakeVault).load() // migrates
+    ProfilesStore(d, fakeVault).load() // migrates (1.4.0: backup already dropped)
+    // Simulate a 1.3.0-era install state where the plain backup still exists.
+    File(d, "profiles.json.plain-backup").writeText("legacy-plain-backup")
     val file = File(d, "profiles.json")
     file.writeText(file.readText().replace(Regex("enc:v1:[A-Za-z0-9+/=]+"), "enc:v1:!!!"))
     val broken = ProfilesStore(d, fakeVault)
     assertEquals(VaultStatus.UNDECRYPTABLE, broken.vaultStatus())
     assertEquals("", broken.load().single().token)
+    // Undecryptable secrets keep the plain backup (recovery signal intact).
+    assertTrue(File(d, "profiles.json.plain-backup").exists())
+  }
+
+  @Test fun verifiedEncryptedReadDeletesLegacyBackup() {
+    val d = dir("profiles-legacy-backup")
+    val plain = ProfilesStore(d, noVault)
+    plain.save(listOf(GatewayProfile("id1", "Default", "http://h:8788", "secret-token-1", "client-1")))
+    ProfilesStore(d, fakeVault).load() // migrates; backup dropped by the same read
+    // Simulate a 1.3.0-era install: encrypted file + plain backup side by side.
+    val backup = File(d, "profiles.json.plain-backup")
+    backup.writeText("legacy-plain")
+    assertEquals(VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP, ProfilesStore(d, fakeVault).vaultStatus())
+
+    val upgraded = ProfilesStore(d, fakeVault)
+    assertEquals("secret-token-1", upgraded.load().single().token)
+    assertFalse(backup.exists())
+    assertEquals(VaultStatus.KEYSTORE, upgraded.vaultStatus())
   }
 
   @Test fun relaySecretsMigrateRouteTokenAndDeviceSecret() {
@@ -81,7 +102,8 @@ class VaultMigrationTest {
     val stored = file.readText()
     assertFalse(stored.contains("route-secret-9"))
     assertFalse(stored.contains("device-secret-7"))
-    assertTrue(File(d, "relays.json.plain-backup").exists())
-    assertEquals(VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP, migrated.vaultStatus())
+    // 1.4.0: plain backup deleted on first verified encrypted read.
+    assertFalse(File(d, "relays.json.plain-backup").exists())
+    assertEquals(VaultStatus.KEYSTORE, migrated.vaultStatus())
   }
 }
