@@ -33,7 +33,8 @@ data class GatewayProfile(
  *
  * Tokens are encrypted at rest via [TokenVault] (`enc:v1:` values) when a
  * Keystore cipher is available; legacy plain values transparently migrate
- * on first read with a one-release plain backup file kept alongside.
+ * on first read. The migration-time plain backup file is dropped on the
+ * first verified encrypted read (1.4.0).
  */
 class ProfilesStore(
   private val dir: File,
@@ -172,6 +173,18 @@ class ProfilesStore(
         // Best-effort: plain file remains readable either way.
       } finally {
         migrating = false
+      }
+    }
+    // 1.4.0: drop the one-release plain backup once every stored secret is
+    // encrypted and decryptable on re-read. Any plain or undecryptable token
+    // keeps the backup (diagnostics still reports the problem state).
+    if (backupFile.exists()) {
+      val current = readRaw().second
+      if (current.isNotEmpty() && current.all {
+          it.token.isBlank() || (vault.isEncrypted(it.token) && vault.decryptField(it.token) != null)
+        }
+      ) {
+        runCatching { backupFile.delete() }
       }
     }
     val profiles = rawProfiles.map { it.copy(token = vault.decryptField(it.token) ?: "") }

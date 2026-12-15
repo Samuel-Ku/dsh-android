@@ -105,6 +105,17 @@ class RelayStore(
         migrating = false
       }
     }
+    // 1.4.0: drop the one-release plain backup once every stored secret is
+    // encrypted and decryptable on re-read (same policy as ProfilesStore).
+    if (backupFile.exists()) {
+      val currentSecrets = readRaw().values.flatMap { listOf(it.routeToken) + listOfNotNull(it.deviceSecret) }
+      if (currentSecrets.isNotEmpty() && currentSecrets.all {
+          it.isBlank() || (vault.isEncrypted(it) && vault.decryptField(it) != null)
+        }
+      ) {
+        runCatching { backupFile.delete() }
+      }
+    }
     return raw.mapValues { (_, cfg) ->
       cfg.copy(
         routeToken = vault.decryptField(cfg.routeToken) ?: "",
