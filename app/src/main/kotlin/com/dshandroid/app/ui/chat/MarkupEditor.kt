@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
@@ -85,6 +88,14 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -> Unit) {
+    val closeMarkupDesc = stringResource(R.string.i18n_close_markup_editor)
+    val undoLastStrokeDesc = stringResource(R.string.i18n_undo_last_stroke)
+    val clearAllStrokesDesc = stringResource(R.string.i18n_clear_all_strokes)
+    val sendMarkedImageDesc = stringResource(R.string.i18n_send_marked_image)
+    val screenshotAnnotateDesc = stringResource(R.string.i18n_screenshot_to_annotate_draw_over_the_image_to_mark_it_up)
+    val imageNotReadyText = stringResource(R.string.i18n_image_not_ready)
+    val exportErrorFmt = stringResource(R.string.i18n_could_not_export_marked_image)
+    val unknownErrorText = stringResource(R.string.i18n_unknown_error)
     // Decode once per base64 key; recompositions reuse the cached bitmap.
     val bitmap = remember(base64) { decodeMarkupBitmap(base64) }
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
@@ -113,8 +124,7 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                 .background(Color.Black),
         ) {
             if (bitmap == null || imageBitmap == null) {
-                Text(
-                    text = "[image unavailable]",
+                Text(text = stringResource(R.string.i18n_image_unavailable),
                     color = Color.White,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -124,9 +134,9 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(8.dp)
-                        .semantics { contentDescription = "Close markup editor" },
+                        .semantics { contentDescription = closeMarkupDesc },
                 ) {
-                    Text(text = "✕ Close", color = Color.White)
+                    Text(text = stringResource(R.string.i18n_close), color = Color.White)
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -141,10 +151,9 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                         TextButton(
                             onClick = { if (strokes.isNotEmpty()) strokes = strokes.dropLast(1) },
                             enabled = strokes.isNotEmpty() && !exporting,
-                            modifier = Modifier.semantics { contentDescription = "Undo last stroke" },
+                            modifier = Modifier.semantics { contentDescription = undoLastStrokeDesc },
                         ) {
-                            Text(
-                                text = "Undo",
+                            Text(text = stringResource(R.string.i18n_undo),
                                 color = if (strokes.isNotEmpty()) Color.White else Color.Gray,
                             )
                         }
@@ -154,10 +163,9 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                                 currentStroke = null
                             },
                             enabled = strokes.isNotEmpty() && !exporting,
-                            modifier = Modifier.semantics { contentDescription = "Clear all strokes" },
+                            modifier = Modifier.semantics { contentDescription = clearAllStrokesDesc },
                         ) {
-                            Text(
-                                text = "Clear",
+                            Text(text = stringResource(R.string.models_clear_btn),
                                 color = if (strokes.isNotEmpty()) Color.White else Color.Gray,
                             )
                         }
@@ -165,9 +173,9 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                         TextButton(
                             onClick = onDismiss,
                             enabled = !exporting,
-                            modifier = Modifier.semantics { contentDescription = "Close markup editor" },
+                            modifier = Modifier.semantics { contentDescription = closeMarkupDesc },
                         ) {
-                            Text(text = "✕ Close", color = Color.White)
+                            Text(text = stringResource(R.string.i18n_close), color = Color.White)
                         }
                     }
 
@@ -221,8 +229,7 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                                 )
                             }
                             .semantics {
-                                contentDescription =
-                                    "Screenshot to annotate. Draw over the image to mark it up."
+                                contentDescription = screenshotAnnotateDesc
                             },
                     ) {
                         val rect = fitRect(
@@ -268,7 +275,7 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                                 val source = bitmap
                                 val rect = fitRect(containerSize, source.width, source.height)
                                 if (rect == null) {
-                                    errorText = "Image is not ready yet."
+                                    errorText = imageNotReadyText
                                     return@Button
                                 }
                                 val snapshot = strokes + listOfNotNull(currentStroke)
@@ -288,17 +295,16 @@ fun MarkupEditorDialog(base64: String, onDone: (String) -> Unit, onDismiss: () -
                                         throw e
                                     } catch (e: Exception) {
                                         exporting = false
-                                        errorText =
-                                            "Could not export marked image: ${e.message ?: "unknown error"}"
+                                        errorText = exportErrorFmt.format(e.message ?: unknownErrorText)
                                     }
                                 }
                             },
                             enabled = !exporting,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .semantics { contentDescription = "Send marked image" },
+                                .semantics { contentDescription = sendMarkedImageDesc },
                         ) {
-                            Text(text = if (exporting) "Exporting…" else "Send marked image")
+                            Text(text = if (exporting) stringResource(R.string.i18n_exporting) else stringResource(R.string.i18n_send_marked_image))
                         }
                     }
                 }

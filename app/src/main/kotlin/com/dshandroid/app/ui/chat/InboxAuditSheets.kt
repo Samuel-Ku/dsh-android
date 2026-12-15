@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -107,8 +110,8 @@ fun FileInboxSheet(
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       error?.takeIf { it.isNotBlank() }?.let { errorText ->
@@ -128,8 +131,7 @@ fun FileInboxSheet(
           ) {
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
-            Text(
-              text = "Loading files…",
+            Text(text = stringResource(R.string.i18n_loading_files),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -137,8 +139,7 @@ fun FileInboxSheet(
         }
 
         rows.isEmpty() -> {
-          Text(
-            text = "No files in inbox.",
+          Text(text = stringResource(R.string.i18n_no_files_in_inbox),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
@@ -158,8 +159,7 @@ fun FileInboxSheet(
                 ) {
                   CircularProgressIndicator(Modifier.size(18.dp))
                   Spacer(Modifier.width(12.dp))
-                  Text(
-                    text = "Loading…",
+                  Text(text = stringResource(R.string.common_loading),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -216,13 +216,13 @@ private fun InboxFileRowItem(
     }
     if (!isTerminalPhase(row.phase)) {
       Column(horizontalAlignment = Alignment.End) {
-        Button(onClick = { onReceive(row) }, enabled = !loading) { Text("Receive") }
+        Button(onClick = { onReceive(row) }, enabled = !loading) { Text(stringResource(R.string.i18n_receive)) }
         TextButton(
           onClick = { onReject(row) },
           enabled = !loading,
           colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
         ) {
-          Text("Reject")
+          Text(stringResource(R.string.i18n_reject))
         }
       }
     }
@@ -279,14 +279,13 @@ fun ApprovalHistorySheet(
           modifier = Modifier.weight(1f),
         )
         if (rows.isNotEmpty()) {
-          TextButton(onClick = onClear) { Text("Clear") }
+          TextButton(onClick = onClear) { Text(stringResource(R.string.models_clear_btn)) }
         }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       if (rows.isEmpty()) {
-        Text(
-          text = "No approval decisions recorded yet.",
+        Text(text = stringResource(R.string.i18n_no_approval_decisions_recorded_yet),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),

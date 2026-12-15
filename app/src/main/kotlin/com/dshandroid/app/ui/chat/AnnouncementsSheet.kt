@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -95,8 +98,8 @@ fun AnnouncementsSheet(
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh) { Text("↻ Refresh") }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.i18n_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.i18n_close)) }
       }
 
       error?.let { errorText ->
@@ -115,8 +118,7 @@ fun AnnouncementsSheet(
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           CircularProgressIndicator(Modifier.size(20.dp))
-          Text(
-            text = "Loading…",
+          Text(text = stringResource(R.string.common_loading),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -124,8 +126,7 @@ fun AnnouncementsSheet(
       }
 
       if (!loading && announcements.isEmpty()) {
-        Text(
-          text = "No announcements.",
+        Text(text = stringResource(R.string.i18n_no_announcements),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),
@@ -215,14 +216,13 @@ private fun AnnouncementItem(
         onClick = { onOpenUrl(url) },
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Text(announcement.actionText.takeIf { it.isNotBlank() } ?: "Open link")
+        Text(announcement.actionText.takeIf { it.isNotBlank() } ?: stringResource(R.string.i18n_open_link))
       }
     }
 
     announcement.poll?.let { poll ->
       if (voted) {
-        Text(
-          text = "Thanks — vote recorded.",
+        Text(text = stringResource(R.string.i18n_thanks_vote_recorded),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -328,7 +328,7 @@ private fun PollForm(
       enabled = canSubmit,
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Text(if (submitting) "Submitting…" else "Submit vote")
+      Text(if (submitting) stringResource(R.string.i18n_submitting) else stringResource(R.string.i18n_submit_vote))
     }
   }
 }
@@ -354,8 +354,7 @@ private fun QuestionField(
 
     when (question.type) {
       "multiple" -> {
-        Text(
-          text = "Choose ${question.min}–${question.max}",
+        Text(text = stringResource(R.string.i18n_choose_arg_arg, question.min, question.max),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

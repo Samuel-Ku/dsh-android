@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,18 +54,18 @@ fun AttentionInboxSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Needs attention", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.i18n_needs_attention), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           Text(
             when {
-              inbox.needsReplyCount > 0 -> "${inbox.needsReplyCount} waiting for your reply · ${inbox.running.size} running"
-              inbox.running.isNotEmpty() -> "${inbox.running.size} running · nothing waiting"
-              else -> "Nothing waiting or running"
+              inbox.needsReplyCount > 0 -> stringResource(R.string.i18n_attention_waiting_running, inbox.needsReplyCount, inbox.running.size)
+              inbox.running.isNotEmpty() -> stringResource(R.string.i18n_attention_running_nothing, inbox.running.size)
+              else -> stringResource(R.string.i18n_attention_nothing)
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
       HorizontalDivider()
       LazyColumn(
@@ -72,8 +75,7 @@ fun AttentionInboxSheet(
       ) {
         if (inbox.totalCount == 0) {
           item(key = "__empty__", contentType = "empty") {
-            Text(
-              "All clear — no pending approvals, questions, or running sessions.",
+            Text(stringResource(R.string.i18n_all_clear_no_pending_approvals_questions_or_running_sess),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -81,26 +83,26 @@ fun AttentionInboxSheet(
           }
         }
         item(key = "__approvals__", contentType = "header") {
-          AttentionHeader("Approvals (${inbox.approvals.size})")
+          AttentionHeader(stringResource(R.string.i18n_attention_approvals_count, inbox.approvals.size))
         }
         items(inbox.approvals, key = { "a:${it.sessionId}:${it.detail}" }, contentType = { "approval" }) { entry ->
           AttentionRow(entry) { onOpenSession(entry.sessionId) }
         }
         item(key = "__questions__", contentType = "header") {
-          AttentionHeader("Questions (${inbox.questions.size})")
+          AttentionHeader(stringResource(R.string.i18n_attention_questions_count, inbox.questions.size))
         }
         items(inbox.questions, key = { "q:${it.sessionId}:${it.detail}" }, contentType = { "question" }) { entry ->
           AttentionRow(entry) { onOpenSession(entry.sessionId) }
         }
         item(key = "__running__", contentType = "header") {
-          AttentionHeader("Running (${inbox.running.size})")
+          AttentionHeader(stringResource(R.string.i18n_attention_running_count, inbox.running.size))
         }
         items(inbox.running, key = { "r:${it.sessionId}" }, contentType = { "running" }) { entry ->
           AttentionRow(entry) { onOpenSession(entry.sessionId) }
         }
         if (otherProfiles.isNotEmpty() && onSwitchProfile != null) {
           item(key = "__profiles__", contentType = "header") {
-            AttentionHeader("Other hosts (${otherProfiles.size})")
+            AttentionHeader(stringResource(R.string.i18n_attention_other_hosts_count, otherProfiles.size))
           }
           items(otherProfiles, key = { "p:${it.id}" }, contentType = { "profile" }) { profile ->
             Row(
@@ -112,7 +114,7 @@ fun AttentionInboxSheet(
                 Text(profile.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(profile.baseUrl, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
-              Text("Switch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+              Text(stringResource(R.string.i18n_switch), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
           }
         }
@@ -177,19 +179,18 @@ fun HostsOverviewSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Hosts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          Text(
-            "All saved gateways with live probe results",
+          Text(stringResource(R.string.i18n_hosts), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.i18n_all_saved_gateways_with_live_probe_results),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        TextButton(onClick = onRefresh, enabled = !loading) { Text(if (loading) "Probing…" else "Re-probe") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(if (loading) stringResource(R.string.i18n_probing) else stringResource(R.string.i18n_re_probe)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
       HorizontalDivider()
       if (loading && rows.isEmpty()) {
-        Text("Probing hosts…", modifier = Modifier.padding(24.dp))
+        Text(stringResource(R.string.i18n_probing_hosts), modifier = Modifier.padding(24.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       LazyColumn(
@@ -202,8 +203,7 @@ fun HostsOverviewSheet(
         }
         if (!loading && rows.isEmpty()) {
           item(key = "__empty__", contentType = "empty") {
-            Text(
-              "No saved gateways yet.",
+            Text(stringResource(R.string.i18n_no_saved_gateways_yet),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -218,9 +218,11 @@ fun HostsOverviewSheet(
 @Composable
 private fun HostRow(row: HostOverviewRow, onSwitch: (String) -> Unit) {
   val status = when {
-    row.reachable && row.authOk -> "● reachable${if (row.latencyMs >= 0) " · ${row.latencyMs} ms" else ""}"
-    row.reachable -> "● reachable · auth failed"
-    else -> "○ unreachable"
+    row.reachable && row.authOk ->
+      if (row.latencyMs >= 0) stringResource(R.string.i18n_host_reachable_ms, row.latencyMs)
+      else stringResource(R.string.i18n_host_reachable)
+    row.reachable -> stringResource(R.string.i18n_host_reachable_auth_failed)
+    else -> stringResource(R.string.i18n_host_unreachable)
   }
   Row(
     verticalAlignment = Alignment.CenterVertically,
@@ -236,14 +238,15 @@ private fun HostRow(row: HostOverviewRow, onSwitch: (String) -> Unit) {
         overflow = TextOverflow.Ellipsis,
       )
       Text(row.baseUrl, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      val sessionsCountText = if (row.sessionCount != null) stringResource(R.string.i18n_host_sessions_count, row.sessionCount) else null
       Text(
-        listOfNotNull(status, row.sessionCount?.let { "$it sessions" }, row.error?.takeIf { row.reachable.not() })
+        listOfNotNull(status, sessionsCountText, row.error?.takeIf { row.reachable.not() })
           .joinToString(" · "),
         style = MaterialTheme.typography.bodySmall,
         color = if (row.reachable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
       )
     }
-    if (!row.active) Text("Switch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-    else Text("Active", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!row.active) Text(stringResource(R.string.i18n_switch), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    else Text(stringResource(R.string.models_active), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }

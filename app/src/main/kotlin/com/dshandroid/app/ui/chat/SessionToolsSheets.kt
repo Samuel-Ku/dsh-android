@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,7 +60,7 @@ private fun SheetHeader(title: String, subtitle: String?, onDismiss: () -> Unit)
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    TextButton(onClick = onDismiss) { Text("Close") }
+    TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
   }
 }
 
@@ -89,8 +92,8 @@ fun PermissionPresetsSheet(
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
       SheetHeader(
-        title = "Permission preset",
-        subtitle = currentValue?.let { "Current: $it" } ?: "Host-provided sandbox + approval presets",
+        title = stringResource(R.string.i18n_permission_preset),
+        subtitle = if (currentValue != null) stringResource(R.string.i18n_current_value, currentValue) else stringResource(R.string.i18n_host_presets_subtitle),
         onDismiss = onDismiss,
       )
       error?.let {
@@ -102,7 +105,7 @@ fun PermissionPresetsSheet(
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
       }
       if (loading && rows.isEmpty()) {
-        Text("Loading presets…", modifier = Modifier.padding(24.dp))
+        Text(stringResource(R.string.i18n_loading_presets), modifier = Modifier.padding(24.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       LazyColumn(
@@ -131,24 +134,24 @@ fun PermissionPresetsSheet(
                 Text(option.description, style = MaterialTheme.typography.bodySmall, maxLines = 2)
               }
               if (isGatedPermissionPreset(option.value)) {
-                Text("Runs without sandbox — confirmation required", style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(R.string.i18n_runs_without_sandbox_confirmation_required), style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.error)
               }
             }
-            if (isCurrent) Text("current", style = MaterialTheme.typography.labelMedium,
+            if (isCurrent) Text(stringResource(R.string.i18n_current), style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
       }
       Row(modifier = Modifier.padding(horizontal = 16.dp)) {
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh catalog") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.i18n_refresh_catalog)) }
       }
     }
   }
   confirmValue?.let { value ->
     AlertDialog(
       onDismissRequest = { confirmValue = null },
-      title = { Text("Enable $value?") },
+      title = { Text(stringResource(R.string.i18n_enable_arg, value)) },
       text = {
         Text(
           if (value == "auto") "Auto-review lets the host approve tool calls automatically. Only enable it if you trust this session."
@@ -156,9 +159,9 @@ fun PermissionPresetsSheet(
         )
       },
       confirmButton = {
-        TextButton(onClick = { confirmValue = null; onSelect(value) }) { Text("Enable") }
+        TextButton(onClick = { confirmValue = null; onSelect(value) }) { Text(stringResource(R.string.i18n_enable)) }
       },
-      dismissButton = { TextButton(onClick = { confirmValue = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { confirmValue = null }) { Text(stringResource(R.string.common_cancel)) } },
     )
   }
 }
@@ -193,9 +196,11 @@ fun PromptQueueSheet(
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
       SheetHeader(
-        title = "Prompt queue",
-        subtitle = snapshot?.let { "${it.items.size} pending · ${if (it.running) "turn running" else "idle"}" }
-          ?: "Pending messages on this host session",
+        title = stringResource(R.string.i18n_prompt_queue),
+        subtitle = if (snapshot != null) {
+          if (snapshot.running) stringResource(R.string.i18n_queue_pending_running, snapshot.items.size)
+          else stringResource(R.string.i18n_queue_pending_idle, snapshot.items.size)
+        } else stringResource(R.string.i18n_queue_subtitle_empty),
         onDismiss = onDismiss,
       )
       error?.let {
@@ -207,7 +212,7 @@ fun PromptQueueSheet(
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
       }
       if (loading && snapshot == null) {
-        Text("Loading queue…", modifier = Modifier.padding(24.dp))
+        Text(stringResource(R.string.i18n_loading_queue), modifier = Modifier.padding(24.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       val items = snapshot?.items ?: emptyList()
@@ -216,8 +221,8 @@ fun PromptQueueSheet(
         OutlinedButton(
           onClick = onSteerAll,
           enabled = !loading && queuedCount > 0 && snapshot?.running == true,
-        ) { Text("Steer all queued") }
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
+        ) { Text(stringResource(R.string.i18n_steer_all_queued)) }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
       }
       LazyColumn(
         modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
@@ -235,8 +240,7 @@ fun PromptQueueSheet(
         }
         if (!loading && items.isEmpty() && snapshot != null) {
           item(key = "__empty__", contentType = "empty") {
-            Text(
-              "The host queue is empty.",
+            Text(stringResource(R.string.i18n_the_host_queue_is_empty),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -249,12 +253,12 @@ fun PromptQueueSheet(
   editing?.let { item ->
     AlertDialog(
       onDismissRequest = { editing = null },
-      title = { Text("Edit queued message") },
+      title = { Text(stringResource(R.string.i18n_edit_queued_message)) },
       text = {
         OutlinedTextField(
           value = editText,
           onValueChange = { editText = it },
-          label = { Text("Message") },
+          label = { Text(stringResource(R.string.i18n_message)) },
           modifier = Modifier.fillMaxWidth(),
           maxLines = 6,
         )
@@ -263,9 +267,9 @@ fun PromptQueueSheet(
         TextButton(
           onClick = { editing = null; onEdit(item, editText) },
           enabled = editText.isNotBlank(),
-        ) { Text("Save") }
+        ) { Text(stringResource(R.string.models_save_btn)) }
       },
-      dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.common_cancel)) } },
     )
   }
 }
@@ -287,22 +291,22 @@ private fun QueueRow(
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
     Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
       color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(item.text.ifBlank { "(attachment)" }, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
+    Text(item.text.ifBlank { stringResource(R.string.i18n_attachment_paren) }, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
     if (queueItemActionable(item)) {
       Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton(onClick = onEdit, enabled = enabled && queueItemEditable(item)) { Text("Edit") }
+        TextButton(onClick = onEdit, enabled = enabled && queueItemEditable(item)) { Text(stringResource(R.string.models_edit_btn)) }
         TextButton(
           onClick = onRemove, enabled = enabled,
           colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
             contentColor = MaterialTheme.colorScheme.error,
           ),
-        ) { Text("Remove") }
+        ) { Text(stringResource(R.string.i18n_remove)) }
         if (item.placement == "queued") {
-          TextButton(onClick = onSteer, enabled = enabled) { Text("Steer now") }
+          TextButton(onClick = onSteer, enabled = enabled) { Text(stringResource(R.string.i18n_steer_now)) }
         }
       }
       if (!queueItemEditable(item)) {
-        Text("Attachments can't be preserved by a host edit.", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.i18n_attachments_can_t_be_preserved_by_a_host_edit), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
@@ -326,18 +330,19 @@ fun SessionNoteSheet(
   var text by remember(initialText) { mutableStateOf(initialText) }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+      val savedNoteText = if (updatedAt != null) stringResource(R.string.i18n_note_saved, formatEpoch(updatedAt)) else null
       SheetHeader(
-        title = "Session note",
+        title = stringResource(R.string.i18n_session_note),
         subtitle = listOfNotNull(
-          "Device-local — not sent to the host",
-          updatedAt?.let { "Saved ${formatEpoch(it)}" },
+          stringResource(R.string.i18n_note_subtitle),
+          savedNoteText,
         ).joinToString(" · "),
         onDismiss = onDismiss,
       )
       OutlinedTextField(
         value = text,
         onValueChange = { text = it },
-        label = { Text("Note for this session") },
+        label = { Text(stringResource(R.string.i18n_note_for_this_session)) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         minLines = 4,
         maxLines = 10,
@@ -346,8 +351,8 @@ fun SessionNoteSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
-        Button(onClick = { onSave(text); onDismiss() }) { Text("Save note") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        Button(onClick = { onSave(text); onDismiss() }) { Text(stringResource(R.string.i18n_save_note)) }
       }
     }
   }
@@ -373,13 +378,13 @@ fun SessionCostSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-      SheetHeader(title = "Session cost", subtitle = "dsh-cost-meter · estimates, invoices are authoritative", onDismiss = onDismiss)
+      SheetHeader(title = stringResource(R.string.i18n_session_cost), subtitle = stringResource(R.string.i18n_cost_subtitle), onDismiss = onDismiss)
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
       }
       if (loading && cost == null) {
-        Text("Loading cost insights…", modifier = Modifier.padding(24.dp))
+        Text(stringResource(R.string.i18n_loading_cost_insights), modifier = Modifier.padding(24.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       Column(
@@ -388,37 +393,37 @@ fun SessionCostSheet(
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         when {
-          cost == null && !loading -> Text("No cost data loaded.")
-          cost != null && !cost.available -> Text("Cost data is unavailable on this connection (no dsh-cost-meter ledger).")
+          cost == null && !loading -> Text(stringResource(R.string.i18n_no_cost_data_loaded))
+          cost != null && !cost.available -> Text(stringResource(R.string.i18n_cost_data_is_unavailable_on_this_connection_no_dsh_cost))
           cost != null -> {
-            CostMetric("Session API cost", cost.sessionApiCost?.let { formatUsd(it) } ?: "no ledger record yet")
+            CostMetric(stringResource(R.string.i18n_session_api_cost), cost.sessionApiCost?.let { formatUsd(it) } ?: stringResource(R.string.i18n_no_ledger_record))
             if (cost.sessionEquivalentCost != null && cost.sessionEquivalentCost != cost.sessionApiCost) {
-              CostMetric("Session incl. plan equivalent", formatUsd(cost.sessionEquivalentCost))
+              CostMetric(stringResource(R.string.i18n_session_plan_equivalent), formatUsd(cost.sessionEquivalentCost))
             }
             if (cost.subagentCount > 0) {
-              CostMetric("Subagent API cost (${cost.subagentCount})", formatUsd(cost.subagentApiCost))
+              CostMetric(stringResource(R.string.i18n_subagent_api_cost_count, cost.subagentCount), formatUsd(cost.subagentApiCost))
             }
-            CostMetric("Today API cost", formatUsd(cost.todayApiCost))
-            CostMetric("Today plan equivalent (not paid)", formatUsd(cost.todayPlanEquivalent))
-            cost.todayTotalTokens?.let { CostMetric("Today tokens", it.toString()) }
+            CostMetric(stringResource(R.string.i18n_today_api_cost), formatUsd(cost.todayApiCost))
+            CostMetric(stringResource(R.string.i18n_today_plan_equivalent), formatUsd(cost.todayPlanEquivalent))
+            cost.todayTotalTokens?.let { CostMetric(stringResource(R.string.i18n_today_tokens), it.toString()) }
             if (cost.balanceStatus == "ok" && cost.balanceTotal != null) {
-              CostMetric("Account balance", "${cost.balanceCurrency ?: "USD"} ${"%.2f".format(cost.balanceTotal)}")
+              CostMetric(stringResource(R.string.i18n_account_balance), "${cost.balanceCurrency ?: "USD"} ${"%.2f".format(cost.balanceTotal)}")
             } else if (cost.balanceStatus != null) {
-              CostMetric("Account balance", "unavailable (${cost.balanceStatus})")
+              CostMetric(stringResource(R.string.i18n_account_balance), stringResource(R.string.i18n_balance_unavailable, cost.balanceStatus))
             }
             if (cost.plans.isNotEmpty()) {
               HorizontalDivider()
-              Text("Plan quotas · used", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(stringResource(R.string.i18n_plan_quotas_used), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
               cost.plans.forEach { plan ->
                 Text(plan.name, fontWeight = FontWeight.SemiBold)
                 if (plan.status != "ok") {
-                  Text(plan.status ?: "unknown", style = MaterialTheme.typography.bodySmall,
+                  Text(plan.status ?: stringResource(R.string.i18n_unknown), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 plan.windows.forEach { window ->
+                  val localTokensSuffix = if (window.localTokens != null) " · " + stringResource(R.string.i18n_local_tokens_count, window.localTokens) else ""
                   Text(
-                    "${window.name}: ${if (window.unlimited) "unlimited" else window.percent?.let { "%.1f%%".format(it) } ?: "—"}" +
-                      (window.localTokens?.let { " · ${it} local tokens" } ?: ""),
+                    stringResource(R.string.i18n_cost_window, window.name, if (window.unlimited) stringResource(R.string.i18n_unlimited) else window.percent?.let { "%.1f%%".format(it) } ?: "—") + localTokensSuffix,
                     style = MaterialTheme.typography.bodySmall,
                   )
                 }
@@ -426,20 +431,20 @@ fun SessionCostSheet(
             }
             if (cost.history.isNotEmpty()) {
               HorizontalDivider()
-              Text("Last 7 ledger days", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(stringResource(R.string.i18n_last_7_ledger_days), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
               cost.history.forEach { day ->
                 Text(
-                  "${day.date}: ${day.tokens?.toString() ?: "—"} tokens · API ${formatUsd(day.apiCost)} · plan ${formatUsd(day.planCost)}",
+                  stringResource(R.string.i18n_cost_day_line, day.date, day.tokens?.toString() ?: "—", formatUsd(day.apiCost), formatUsd(day.planCost)),
                   style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 )
               }
             }
-            CostMetric("Source assembled", cost.generatedAt?.let { formatEpoch(it) } ?: "—")
+            CostMetric(stringResource(R.string.i18n_source_assembled), cost.generatedAt?.let { formatEpoch(it) } ?: "—")
           }
         }
         Row {
-          TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
-          TextButton(onClick = onDismiss) { Text("Close") }
+          TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
+          TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         }
       }
     }

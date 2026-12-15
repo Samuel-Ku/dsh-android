@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -55,6 +58,7 @@ fun ImageViewerDialog(
     onMarkup: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
 ) {
+    val closeImageViewerDesc = stringResource(R.string.i18n_close_image_viewer)
     // Decode once per base64 key: recompositions (e.g. while pinching) reuse
     // the cached bitmap instead of re-decoding on every frame.
     val bitmap = remember(base64) { decodeBase64Bitmap(base64) }
@@ -81,16 +85,14 @@ fun ImageViewerDialog(
                 .background(Color.Black),
         ) {
             if (bitmap == null) {
-                Text(
-                    text = "[image unavailable]",
+                Text(text = stringResource(R.string.i18n_image_unavailable),
                     color = Color.White,
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
-                    contentDescription =
-                        "Full-screen image. Pinch to zoom or drag to pan, double-tap to reset.",
+                    contentDescription = stringResource(R.string.i18n_full_screen_image_pinch_to_zoom_or_drag_to_pan_double_ta),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -131,7 +133,7 @@ fun ImageViewerDialog(
                         .statusBarsPadding()
                         .padding(8.dp),
                 ) {
-                    Text(text = "✎ Markup", color = Color.White)
+                    Text(text = stringResource(R.string.i18n_markup), color = Color.White)
                 }
             }
             if (onSave != null && bitmap != null) {
@@ -141,7 +143,7 @@ fun ImageViewerDialog(
                         .align(Alignment.BottomStart)
                         .padding(8.dp),
                 ) {
-                    Text(text = "Save", color = Color.White)
+                    Text(text = stringResource(R.string.models_save_btn), color = Color.White)
                 }
             }
             TextButton(
@@ -150,7 +152,7 @@ fun ImageViewerDialog(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(8.dp)
-                    .semantics { contentDescription = "Close image viewer" },
+                    .semantics { contentDescription = closeImageViewerDesc },
             ) {
                 Text(text = "✕", color = Color.White)
             }

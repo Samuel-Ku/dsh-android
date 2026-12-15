@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -89,8 +92,8 @@ fun SubagentsSheet(
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       error?.takeIf { it.isNotBlank() }?.let { errorText ->
@@ -110,8 +113,7 @@ fun SubagentsSheet(
           ) {
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
-            Text(
-              text = "Loading subagents…",
+            Text(text = stringResource(R.string.i18n_loading_subagents),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -119,8 +121,7 @@ fun SubagentsSheet(
         }
 
         rows.isEmpty() -> {
-          Text(
-            text = "No subagents for this session.",
+          Text(text = stringResource(R.string.i18n_no_subagents_for_this_session),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
@@ -140,8 +141,7 @@ fun SubagentsSheet(
                 ) {
                   CircularProgressIndicator(Modifier.size(18.dp))
                   Spacer(Modifier.width(12.dp))
-                  Text(
-                    text = "Loading…",
+                  Text(text = stringResource(R.string.common_loading),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -189,29 +189,31 @@ private fun SubagentRowItem(
         )
       }
     }
-    TextButton(onClick = { onOpen(row) }, enabled = !loading) { Text("Open") }
+    TextButton(onClick = { onOpen(row) }, enabled = !loading) { Text(stringResource(R.string.i18n_open)) }
     if (row.activity == "running") {
       TextButton(
         onClick = { onInterrupt(row) },
         enabled = !loading,
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
       ) {
-        Text("Interrupt")
+        Text(stringResource(R.string.i18n_interrupt))
       }
     }
   }
 }
 
+@Composable
 private fun statusLabel(row: SubagentRow): String = when {
-  row.activity == "running" -> "Running"
-  row.activity == "waiting" -> "Waiting"
-  row.activity == "inactive" && row.completed -> "Completed"
-  row.activity == "inactive" -> "Inactive"
-  else -> "Unknown"
+  row.activity == "running" -> stringResource(R.string.i18n_running_word)
+  row.activity == "waiting" -> stringResource(R.string.i18n_waiting)
+  row.activity == "inactive" && row.completed -> stringResource(R.string.i18n_completed_word)
+  row.activity == "inactive" -> stringResource(R.string.i18n_inactive)
+  else -> stringResource(R.string.i18n_unknown_word)
 }
 
+@Composable
 private fun modeLabel(mode: String?): String? = when (mode) {
-  "one-shot" -> "One-shot task"
-  "continuable" -> "Continuable task"
+  "one-shot" -> stringResource(R.string.i18n_one_shot_task)
+  "continuable" -> stringResource(R.string.i18n_continuable_task)
   else -> null
 }

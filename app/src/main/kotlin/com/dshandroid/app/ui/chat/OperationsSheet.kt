@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -86,13 +89,12 @@ fun OperationsSheet(
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh) { Text("↻ Refresh") }
-        TextButton(onClick = onDismissSheet) { Text("✕ Close") }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.i18n_refresh)) }
+        TextButton(onClick = onDismissSheet) { Text(stringResource(R.string.i18n_close)) }
       }
 
       if (rows.isNotEmpty()) {
-        Text(
-          text = "These writes may already have been applied. Check before resending.",
+        Text(text = stringResource(R.string.i18n_these_writes_may_already_have_been_applied_check_before),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -100,8 +102,7 @@ fun OperationsSheet(
       }
 
       if (rows.isEmpty()) {
-        Text(
-          text = "No pending operations.",
+        Text(text = stringResource(R.string.i18n_no_pending_operations),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),
@@ -175,8 +176,7 @@ private fun OperationRowItem(
         }
       }
       if (row.receiptMissing) {
-        Text(
-          text = "No receipt on gateway",
+        Text(text = stringResource(R.string.i18n_no_receipt_on_gateway),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -188,28 +188,30 @@ private fun OperationRowItem(
       )
     }
     TextButton(onClick = { onCheck(row) }, enabled = !checking) {
-      Text(if (checking) "Checking…" else "Check")
+      Text(if (checking) stringResource(R.string.i18n_checking) else stringResource(R.string.i18n_check))
     }
     if (row.phase == "unknown") {
       TextButton(
         onClick = { onDismiss(row) },
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
       ) {
-        Text("Dismiss")
+        Text(stringResource(R.string.i18n_dismiss))
       }
     }
   }
 }
 
+@Composable
 private fun phaseLabel(phase: String): String =
-  if (phase == "unknown") "Unconfirmed" else phase
+  if (phase == "unknown") stringResource(R.string.i18n_unconfirmed) else phase
 
+@Composable
 private fun formatAge(createdAt: Long, now: Long): String {
   val diffMillis = (now - createdAt).coerceAtLeast(0L)
   val minutes = diffMillis / 60_000L
   return when {
-    minutes < 1L -> "just now"
-    minutes < 60L -> "${minutes}m ago"
-    else -> "${minutes / 60L}h ago"
+    minutes < 1L -> stringResource(R.string.i18n_just_now)
+    minutes < 60L -> stringResource(R.string.i18n_minutes_ago, minutes)
+    else -> stringResource(R.string.i18n_hours_ago, minutes / 60L)
   }
 }

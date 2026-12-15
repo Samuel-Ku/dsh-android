@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,7 +55,7 @@ private fun SupportHeader(title: String, subtitle: String?, onDismiss: () -> Uni
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    TextButton(onClick = onDismiss) { Text("Close") }
+    TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
   }
 }
 
@@ -86,24 +89,23 @@ fun FeedbackSheet(
         .padding(bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      SupportHeader("Send feedback", "Goes to the gateway feedback collector", onDismiss)
+      SupportHeader(stringResource(R.string.i18n_send_feedback), stringResource(R.string.i18n_feedback_subtitle), onDismiss)
       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("bug" to "Bug", "suggestion" to "Suggestion", "other" to "Other").forEach { (value, label) ->
+        listOf("bug" to R.string.i18n_feedback_bug, "suggestion" to R.string.i18n_feedback_suggestion, "other" to R.string.i18n_feedback_other).forEach { (value, labelRes) ->
           TextButton(onClick = { type = value }) {
-            Text(if (type == value) "● $label" else label)
+            Text(if (type == value) "● " + stringResource(labelRes) else stringResource(labelRes))
           }
         }
       }
       OutlinedTextField(
         value = message,
         onValueChange = { message = it },
-        label = { Text("What happened?") },
+        label = { Text(stringResource(R.string.i18n_what_happened)) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         minLines = 4,
         maxLines = 8,
       )
-      Text(
-        "${message.trim().length} / $FEEDBACK_MAX_MESSAGE characters",
+      Text(stringResource(R.string.i18n_arg_arg_characters, message.trim().length, FEEDBACK_MAX_MESSAGE),
         style = MaterialTheme.typography.bodySmall,
         color = if (message.trim().length > FEEDBACK_MAX_MESSAGE) MaterialTheme.colorScheme.error
         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -112,16 +114,16 @@ fun FeedbackSheet(
       OutlinedTextField(
         value = contact,
         onValueChange = { contact = it },
-        label = { Text("Contact (optional)") },
+        label = { Text(stringResource(R.string.i18n_contact_optional)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
       )
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text("Attach gateway diagnostics", modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.i18n_attach_gateway_diagnostics), modifier = Modifier.weight(1f))
         Switch(checked = includeDiagnostics, onCheckedChange = { includeDiagnostics = it }, enabled = !sending)
       }
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text("Attach crash logs", modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.i18n_attach_crash_logs), modifier = Modifier.weight(1f))
         Switch(checked = includeCrashLogs, onCheckedChange = { includeCrashLogs = it }, enabled = !sending)
       }
       result?.let {
@@ -134,11 +136,11 @@ fun FeedbackSheet(
         )
       }
       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onDismiss, enabled = !sending) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !sending) { Text(stringResource(R.string.common_cancel)) }
         Button(
           onClick = { onSubmit(type, message, contact, includeDiagnostics, includeCrashLogs) },
           enabled = !sending && message.isNotBlank() && message.trim().length <= FEEDBACK_MAX_MESSAGE,
-        ) { Text(if (sending) "Sending…" else "Send feedback") }
+        ) { Text(if (sending) stringResource(R.string.i18n_sending) else stringResource(R.string.i18n_send_feedback)) }
       }
       if (sending) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
     }
@@ -179,20 +181,20 @@ fun DoctorSheet(
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       SupportHeader(
-        "AI troubleshooter",
-        if (target?.skillStatus == "registered") "Doctor skill is registered on the host"
-        else "Starts a fresh read-only diagnosis session with /dsh-remote-doctor",
+        stringResource(R.string.i18n_ai_troubleshooter),
+        if (target?.skillStatus == "registered") stringResource(R.string.i18n_doctor_skill_registered)
+        else stringResource(R.string.i18n_doctor_subtitle_default),
         onDismiss,
       )
       if (loading) {
-        Text("Locating the plugin…", modifier = Modifier.padding(horizontal = 16.dp))
+        Text(stringResource(R.string.i18n_locating_the_plugin), modifier = Modifier.padding(horizontal = 16.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
       }
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
-      Text("Diagnosis target", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+      Text(stringResource(R.string.i18n_diagnosis_target), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(horizontal = 16.dp))
       if (target != null) {
         Row(
@@ -201,7 +203,7 @@ fun DoctorSheet(
         ) {
           Text(if (selection == "plugin") "● " else "○ ")
           Column {
-            Text("Loaded plugin", fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(stringResource(R.string.i18n_loaded_plugin), fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(target.pluginPath, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
@@ -213,36 +215,35 @@ fun DoctorSheet(
           ) {
             Text(if (selection == ws.workspaceId) "● " else "○ ")
             Column {
-              Text("Workspace · ${ws.title}", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(stringResource(R.string.i18n_workspace_arg, ws.title), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text(ws.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
         }
       } else if (!loading) {
-        Text("No target located — the session will start in the default workspace.", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.i18n_no_target_located_the_session_will_start_in_the_default), style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
       OutlinedTextField(
         value = symptom,
         onValueChange = { symptom = it },
-        label = { Text("What's wrong? (repro steps, when it started…)") },
+        label = { Text(stringResource(R.string.i18n_what_s_wrong_repro_steps_when_it_started)) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         minLines = 3,
         maxLines = 6,
       )
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text("Attach sanitized diagnostics snapshot", modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.i18n_attach_sanitized_diagnostics_snapshot), modifier = Modifier.weight(1f))
         Switch(checked = includeDiagnostics, onCheckedChange = { includeDiagnostics = it }, enabled = !starting)
       }
-      Text(
-        "Read-only by design: the doctor session must not change config, rotate credentials, or restart anything without your approval.",
+      Text(stringResource(R.string.i18n_read_only_by_design_the_doctor_session_must_not_change_c),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp),
       )
       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
         promptFallback?.let { prompt ->
-          TextButton(onClick = { onCopyPrompt(prompt) }) { Text("Copy prompt") }
+          TextButton(onClick = { onCopyPrompt(prompt) }) { Text(stringResource(R.string.i18n_copy_prompt)) }
         }
         Button(
           onClick = {
@@ -255,7 +256,7 @@ fun DoctorSheet(
             )
           },
           enabled = !starting,
-        ) { Text(if (starting) "Starting…" else "Start diagnosis") }
+        ) { Text(if (starting) stringResource(R.string.i18n_starting) else stringResource(R.string.i18n_start_diagnosis)) }
       }
       if (starting) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
     }
@@ -291,7 +292,7 @@ fun PluginsPreflightSheet(
         .padding(bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      SupportHeader("Plugin preflight", "Read-only plan check · installs stay on the desktop", onDismiss)
+      SupportHeader(stringResource(R.string.i18n_plugin_preflight_title), stringResource(R.string.i18n_plugin_preflight_subtitle), onDismiss)
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp))
@@ -302,7 +303,7 @@ fun PluginsPreflightSheet(
         }
       }
       if (plugins.isEmpty()) {
-        Text("No installed plugins reported — open Diagnostics first to load plugin state.", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.i18n_no_installed_plugins_reported_open_diagnostics_first_to), style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
       plugins.take(20).forEach { plugin ->
@@ -325,20 +326,21 @@ fun PluginsPreflightSheet(
         Button(
           onClick = { selected?.let { onRun(action, it, null) } },
           enabled = !loading && selected != null,
-        ) { Text(if (loading) "Preflight running…" else "Run preflight") }
+        ) { Text(if (loading) stringResource(R.string.i18n_preflight_running) else stringResource(R.string.i18n_run_preflight)) }
       }
       if (loading) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
       plan?.let { p ->
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        Text("Plan ${p.key}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+        Text(stringResource(R.string.i18n_plan_arg, p.key), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
           modifier = Modifier.padding(horizontal = 16.dp))
         p.baselineWarning?.let {
           Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp))
         }
         if (p.blockers.isNotEmpty()) {
+          val minutesSuffix = if (p.minutes != null) stringResource(R.string.i18n_minutes_suffix, p.minutes) else ""
           Text(
-            "Blocked by release-age policy${p.minutes?.let { " ($it min)" } ?: ""}:",
+            stringResource(R.string.i18n_blocked_by_release_age, minutesSuffix),
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp),
           )
           p.blockers.forEach { b ->
@@ -347,14 +349,14 @@ fun PluginsPreflightSheet(
           }
         }
         if (p.ruleChanges.isNotEmpty()) {
-          Text("Exact-version rules on approval:", style = MaterialTheme.typography.bodySmall,
+          Text(stringResource(R.string.i18n_exact_version_rules_on_approval), style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp))
           p.ruleChanges.forEach { rule ->
             Text("· $rule", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
           }
         }
         if (p.targets.isNotEmpty()) {
-          Text("Targets:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+          Text(stringResource(R.string.i18n_targets), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
           p.targets.forEach { t ->
             Text(
               "· ${t.name} ${t.fromVersion ?: "?"} → ${t.version ?: "?"}",
@@ -363,7 +365,7 @@ fun PluginsPreflightSheet(
           }
         }
         if (p.blockers.isEmpty() && p.ruleChanges.isEmpty() && p.targets.isEmpty()) {
-          Text("No blockers or rule changes in this plan.", style = MaterialTheme.typography.bodySmall,
+          Text(stringResource(R.string.i18n_no_blockers_or_rule_changes_in_this_plan), style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp))
         }
       }
@@ -398,22 +400,22 @@ fun AppUpdateSheet(
         .padding(bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      SupportHeader("App update", "Current v$currentVersion · checks GitHub Releases for ${com.dshandroid.app.data.APP_UPDATE_REPO}", onDismiss)
+      SupportHeader(stringResource(R.string.i18n_app_update), stringResource(R.string.i18n_app_update_subtitle, currentVersion, com.dshandroid.app.data.APP_UPDATE_REPO), onDismiss)
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
       when {
         checking -> {
-          Text("Checking for updates…", modifier = Modifier.padding(horizontal = 16.dp))
+          Text(stringResource(R.string.i18n_checking_for_updates), modifier = Modifier.padding(horizontal = 16.dp))
           CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
         }
-        update == null -> Text("Not checked yet.", modifier = Modifier.padding(horizontal = 16.dp))
+        update == null -> Text(stringResource(R.string.i18n_not_checked_yet), modifier = Modifier.padding(horizontal = 16.dp))
         isNewerVersion(currentVersion, update.version) -> {
-          Text("DSH Android ${update.version} is available.", fontWeight = FontWeight.SemiBold,
+          Text(stringResource(R.string.i18n_dsh_android_arg_is_available, update.version), fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp))
           update.notes?.takeIf { it.isNotBlank() }?.let { notes ->
-            Text("Release notes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            Text(stringResource(R.string.i18n_release_notes), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(horizontal = 16.dp))
             Text(notes.take(4000), style = MaterialTheme.typography.bodySmall,
               modifier = Modifier.padding(horizontal = 16.dp))
@@ -424,29 +426,29 @@ fun AppUpdateSheet(
                 runCatching {
                   ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri()))
                 }
-              }) { Text("Download APK") }
+              }) { Text(stringResource(R.string.i18n_download_apk)) }
             }
             update.htmlUrl?.let { url ->
               TextButton(onClick = {
                 runCatching {
                   ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri()))
                 }
-              }) { Text("Release page") }
+              }) { Text(stringResource(R.string.i18n_release_page)) }
             }
           }
-          Text("The APK downloads in your browser; installs are never automatic.", style = MaterialTheme.typography.bodySmall,
+          Text(stringResource(R.string.i18n_the_apk_downloads_in_your_browser_installs_are_never_aut), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        else -> Text("You are on the latest version (v${update.version}).", modifier = Modifier.padding(horizontal = 16.dp))
+        else -> Text(stringResource(R.string.i18n_you_are_on_the_latest_version_varg, update.version), modifier = Modifier.padding(horizontal = 16.dp))
       }
       Row(modifier = Modifier.padding(horizontal = 16.dp)) {
         Checkbox(checked = false, onCheckedChange = null, enabled = false)
-        Text("Auto-check on start: off (manual check only)", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.i18n_auto_check_on_start_off_manual_check_only), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       Row(modifier = Modifier.padding(horizontal = 16.dp)) {
-        TextButton(onClick = onCheck, enabled = !checking) { Text("Check again") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onCheck, enabled = !checking) { Text(stringResource(R.string.i18n_check_again)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
     }
   }

@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,7 +84,7 @@ private fun CodeBlock(code: String, fg: Color) {
         )
         if (trimmed.isNotBlank()) {
             androidx.compose.material3.TextButton(onClick = { clipboard.setText(AnnotatedString(trimmed)) }) {
-                Text("Copy code")
+                Text(stringResource(R.string.i18n_copy_code))
             }
         }
     }
@@ -168,7 +171,7 @@ private fun GenUiBlock(source: String, fg: Color) {
     }
     androidx.compose.material3.Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-            Text("DSH UI · read-only", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.i18n_dsh_ui_read_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             GenUiRoot(spec, fg, depth = 0, budget = intArrayOf(0))
         }
     }
@@ -203,7 +206,7 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
         return
     }
     if (n.containsKey("when") || n.containsKey("filter") || n.containsKey("sortField")) {
-        Text("Unsupported block", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.i18n_unsupported_block), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         return
     }
     when (n.gStr("type")) {
@@ -309,10 +312,10 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
         "compare" -> {
             Column {
                 n.gStr("title")?.let { Text(it, fontWeight = FontWeight.Bold, color = fg) }
-                listOf("before" to "Before", "after" to "After").forEach { (key, defaultLabel) ->
+                listOf("before" to R.string.i18n_before_word, "after" to R.string.i18n_after_word).forEach { (key, labelRes) ->
                     val panel = n[key] as? kotlinx.serialization.json.JsonObject
-                    val label = panel?.gStr("label") ?: defaultLabel
-                    Text("$label: [image unavailable in preview]", color = fg, style = MaterialTheme.typography.bodySmall)
+                    val label = panel?.gStr("label") ?: stringResource(labelRes)
+                    Text(stringResource(R.string.i18n_arg_image_unavailable_in_preview, label), color = fg, style = MaterialTheme.typography.bodySmall)
                     panel?.gStr("caption")?.let { Text(it, color = fg, style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -326,7 +329,7 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
             },
         )
         "code", "json" -> CodeBlock(n.gStr("code") ?: n.toString(), fg)
-        "image" -> Text("[image unavailable in preview]", color = fg, style = MaterialTheme.typography.bodySmall)
+        "image" -> Text(stringResource(R.string.i18n_image_unavailable_in_preview), color = fg, style = MaterialTheme.typography.bodySmall)
         "row", "col", "grid", "card" -> Column {
             (n.gStr("title") ?: n.gStr("label"))?.let { Text(it, fontWeight = FontWeight.Bold, color = fg) }
             val items = n.gArr("items").ifEmpty { n.gArr("content") }.ifEmpty { n.gArr("body") }
@@ -346,7 +349,7 @@ private fun GenUiNode(el: kotlinx.serialization.json.JsonElement, fg: Color, dep
                     dataRows.forEach { Text(it, color = fg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)) }
                 }
             } else if (fallback == null) {
-                Text("Unsupported: ${n.gStr("type") ?: "block"}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.i18n_unsupported_block_type, n.gStr("type") ?: "block"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -426,7 +429,7 @@ private fun GenUiChart(n: kotlinx.serialization.json.JsonObject, fg: Color, kind
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
         n.gStr("title")?.let { Text(it, fontWeight = FontWeight.Bold, color = fg) }
         if (data.isEmpty()) {
-            Text("No chart data", color = fg, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.i18n_no_chart_data), color = fg, style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         val palette = listOf(0xFF2563EB, 0xFF059669, 0xFFD97706, 0xFFDB2777, 0xFF7C3AED, 0xFF0891B2)
@@ -471,7 +474,7 @@ private fun GenUiChart(n: kotlinx.serialization.json.JsonObject, fg: Color, kind
                         start += sweep
                     }
                 }
-                Text("Total: ${data.sumOf { it.second }}", color = fg, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.i18n_total_arg, data.sumOf { it.second }), color = fg, style = MaterialTheme.typography.bodySmall)
             }
             else -> {
                 val maxV = data.maxOf { kotlin.math.abs(it.second) }.takeIf { it > 0 } ?: 1.0

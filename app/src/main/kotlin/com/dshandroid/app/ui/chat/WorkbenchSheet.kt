@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -73,37 +76,37 @@ fun WorkbenchSheet(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Workbench", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.i18n_workbench), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           Text(
-            if (binding?.bound == true) "Bound: ${binding.title ?: binding.path}"
-            else "No folder bound — subfolders map to projects once bound",
+            if (binding?.bound == true) stringResource(R.string.i18n_bound_to, binding.title ?: binding.path ?: "")
+            else stringResource(R.string.i18n_no_folder_bound),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
           )
         }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
       }
       if (loading) {
-        Text("Loading workbench…", modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(stringResource(R.string.i18n_loading_workbench), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
           value = pathText,
           onValueChange = { pathText = it },
-          label = { Text("Absolute folder path on the host") },
+          label = { Text(stringResource(R.string.i18n_absolute_folder_path_on_the_host)) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = { onBind(pathText) }, enabled = pathText.isNotBlank() && !loading) { Text("Bind") }
+          OutlinedButton(onClick = { onBind(pathText) }, enabled = pathText.isNotBlank() && !loading) { Text(stringResource(R.string.i18n_bind)) }
           if (binding?.bound == true) {
-            OutlinedButton(onClick = onUnbind, enabled = !loading) { Text("Unbind") }
+            OutlinedButton(onClick = onUnbind, enabled = !loading) { Text(stringResource(R.string.i18n_unbind)) }
           }
         }
       }
@@ -115,8 +118,7 @@ fun WorkbenchSheet(
       ) {
         if (binding?.bound == true && projects.isEmpty()) {
           item(key = "__empty__", contentType = "empty") {
-            Text(
-              "No registered workspaces under this folder yet.",
+            Text(stringResource(R.string.i18n_no_registered_workspaces_under_this_folder_yet),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -167,7 +169,7 @@ fun WorkbenchSheet(
             }
             if (isOpen) {
               TextButton(onClick = { onCreateSession(ws.workspaceId) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                Text("+ New session")
+                Text(stringResource(R.string.i18n_new_session))
               }
               projectSessions.forEachIndexed { sIndex, session ->
                 Row(

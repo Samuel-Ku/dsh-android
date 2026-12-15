@@ -6,6 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
@@ -14,12 +17,12 @@ import androidx.compose.ui.Modifier
  * (Sessions / Files / Home-activity / Plugins / Settings). The center
  * "Attention" item carries the pending badge, like the web `nav-pending`.
  */
-enum class BottomNavDest(val label: String, val glyph: String) {
-  SESSIONS("Sessions", "💬"),
-  FILES("Files", "📁"),
-  ATTENTION("Attention", "◎"),
-  PLUGINS("Plugins", "🧩"),
-  SETTINGS("Settings", "⚙"),
+enum class BottomNavDest(@StringRes val labelRes: Int, val glyph: String) {
+  SESSIONS(R.string.i18n_nav_sessions, "💬"),
+  FILES(R.string.i18n_files, "📁"),
+  ATTENTION(R.string.i18n_nav_attention, "◎"),
+  PLUGINS(R.string.i18n_nav_plugins, "🧩"),
+  SETTINGS(R.string.i18n_nav_settings, "⚙"),
 }
 
 /**
@@ -47,7 +50,7 @@ fun BottomNavBar(
             Text(dest.glyph, style = MaterialTheme.typography.titleMedium)
           }
         },
-        label = { Text(dest.label) },
+        label = { Text(stringResource(dest.labelRes)) },
       )
     }
   }

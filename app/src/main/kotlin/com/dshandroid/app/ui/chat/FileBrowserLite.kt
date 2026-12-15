@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -299,8 +302,7 @@ fun FileBrowserLite(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text(
-            "Files",
+          Text(stringResource(R.string.i18n_files),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
           )
@@ -319,12 +321,12 @@ fun FileBrowserLite(
           if (folderOpen) {
             androidx.compose.material3.AlertDialog(
               onDismissRequest = { folderOpen = false },
-              title = { Text("New folder") },
+              title = { Text(stringResource(R.string.i18n_new_folder)) },
               text = {
                 androidx.compose.material3.OutlinedTextField(
                   value = folderName,
                   onValueChange = { folderName = it },
-                  label = { Text("Folder name") },
+                  label = { Text(stringResource(R.string.i18n_folder_name)) },
                   singleLine = true,
                   modifier = Modifier.fillMaxWidth(),
                 )
@@ -333,9 +335,9 @@ fun FileBrowserLite(
                 androidx.compose.material3.TextButton(
                   onClick = { folderOpen = false; onCreateFolder(folderName.trim()); folderName = "" },
                   enabled = folderName.isNotBlank(),
-                ) { Text("Create") }
+                ) { Text(stringResource(R.string.i18n_create)) }
               },
-              dismissButton = { androidx.compose.material3.TextButton(onClick = { folderOpen = false }) { Text("Cancel") } },
+              dismissButton = { androidx.compose.material3.TextButton(onClick = { folderOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
             )
           }
         }
@@ -374,8 +376,7 @@ fun FileBrowserLite(
         }
         if (!loading && error.isNullOrBlank() && entries.isEmpty()) {
           item(key = "__empty__", contentType = "empty") {
-            Text(
-              "Folder is empty",
+            Text(stringResource(R.string.i18n_folder_is_empty),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               textAlign = TextAlign.Center,
@@ -410,9 +411,8 @@ private fun FsUpRow(onNavigateUp: () -> Unit) {
       modifier = Modifier.width(36.dp),
     )
     Column(modifier = Modifier.weight(1f)) {
-      Text("Up one level", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-      Text(
-        "Parent directory",
+      Text(stringResource(R.string.i18n_up_one_level), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+      Text(stringResource(R.string.i18n_parent_directory),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -447,7 +447,7 @@ private fun FsEntryRow(
         overflow = TextOverflow.Ellipsis,
       )
       Text(
-        if (entry.isDir) "Folder" else formatFsSize(entry.sizeBytes),
+        if (entry.isDir) stringResource(R.string.i18n_folder) else formatFsSize(entry.sizeBytes),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -456,7 +456,7 @@ private fun FsEntryRow(
     if (entry.isDir) {
       Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (onPreviewFile != null) {
-      androidx.compose.material3.TextButton(onClick = { onPreviewFile(entry) }) { Text("Preview") }
+      androidx.compose.material3.TextButton(onClick = { onPreviewFile(entry) }) { Text(stringResource(R.string.i18n_preview)) }
     }
   }
 }
@@ -486,22 +486,24 @@ fun FsPreviewSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+          val sizeLabel = formatFsSize(sizeBytes)
+          val previewFallback = stringResource(R.string.i18n_text_preview)
           Text(
-            formatFsSize(sizeBytes).ifBlank { "Text preview" },
+            sizeLabel.ifBlank { previewFallback },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         if (onSave != null) {
-          androidx.compose.material3.TextButton(onClick = onSave) { Text("Save") }
+          androidx.compose.material3.TextButton(onClick = onSave) { Text(stringResource(R.string.models_save_btn)) }
         }
         IconButton(onClick = onDismiss) { Text("✕") }
       }
       HorizontalDivider()
       when {
-        loading -> Text("Loading preview…", modifier = Modifier.padding(24.dp))
+        loading -> Text(stringResource(R.string.i18n_loading_preview), modifier = Modifier.padding(24.dp))
         !error.isNullOrBlank() -> Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(24.dp))
-        content.isBlank() -> Text("Empty file.", modifier = Modifier.padding(24.dp))
+        content.isBlank() -> Text(stringResource(R.string.i18n_empty_file), modifier = Modifier.padding(24.dp))
         else -> androidx.compose.foundation.lazy.LazyColumn(
           modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),

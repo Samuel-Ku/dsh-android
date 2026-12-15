@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -197,6 +200,7 @@ fun PresetChips(
     onManage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val managePresetsDesc = stringResource(R.string.i18n_manage_prompt_presets)
     val visible = remember(presets) { presets.filter { it.title.isNotBlank() } }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
@@ -204,20 +208,21 @@ fun PresetChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(visible, key = { it.id }) { preset ->
+            val insertPresetDesc = stringResource(R.string.i18n_insert_preset_arg, preset.title.trim())
             AssistChip(
                 onClick = { onPick(preset.body) },
                 label = { Text(preset.title.trim(), maxLines = 1) },
-                modifier = Modifier.semantics { contentDescription = "Insert preset: ${preset.title.trim()}" },
+                modifier = Modifier.semantics { contentDescription = insertPresetDesc },
             )
         }
         item(key = "__manage__") {
             AssistChip(
                 onClick = onManage,
-                label = { Text("Manage", maxLines = 1) },
+                label = { Text(stringResource(R.string.i18n_manage), maxLines = 1) },
                 colors = AssistChipDefaults.assistChipColors(
                     labelColor = MaterialTheme.colorScheme.primary,
                 ),
-                modifier = Modifier.semantics { contentDescription = "Manage prompt presets" },
+                modifier = Modifier.semantics { contentDescription = managePresetsDesc },
             )
         }
     }
@@ -248,19 +253,19 @@ fun PresetEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "New preset" else "Edit preset") },
+        title = { Text(if (existing == null) stringResource(R.string.i18n_new_preset) else stringResource(R.string.i18n_edit_preset)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title") },
+                    label = { Text(stringResource(R.string.i18n_title)) },
                     singleLine = true,
                     isError = titleTooLong,
                     supportingText = {
                         Text(
                             text = if (titleTooLong) {
-                                "Title is too long (${title.length}/${PresetsStore.MAX_TITLE_LENGTH})"
+                                stringResource(R.string.i18n_title_too_long, title.length, PresetsStore.MAX_TITLE_LENGTH)
                             } else {
                                 "${title.length}/${PresetsStore.MAX_TITLE_LENGTH}"
                             },
@@ -272,12 +277,12 @@ fun PresetEditorDialog(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("Prompt text") },
+                    label = { Text(stringResource(R.string.i18n_prompt_text)) },
                     isError = bodyTooLong,
                     supportingText = {
                         Text(
                             text = if (bodyTooLong) {
-                                "Text is too long (${body.length}/${PresetsStore.MAX_BODY_LENGTH})"
+                                stringResource(R.string.i18n_text_too_long, body.length, PresetsStore.MAX_BODY_LENGTH)
                             } else {
                                 "${body.length}/${PresetsStore.MAX_BODY_LENGTH}"
                             },
@@ -304,16 +309,16 @@ fun PresetEditorDialog(
                     )
                 },
                 enabled = canSave,
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.models_save_btn)) }
         },
         dismissButton = {
             Row {
                 if (existing != null) {
                     TextButton(onClick = { onDelete(existing) }) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.i18n_delete), color = MaterialTheme.colorScheme.error)
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
             }
         },
     )

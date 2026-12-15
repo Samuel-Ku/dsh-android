@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -125,8 +128,7 @@ private fun GoalCard(goalText: String?, goalPhase: String?, onGoalAction: ((Stri
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Goal",
+                Text(text = stringResource(R.string.i18n_goal),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
@@ -140,12 +142,12 @@ private fun GoalCard(goalText: String?, goalPhase: String?, onGoalAction: ((Stri
             if (onGoalAction != null && goalPhase != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (goalPhase.equals("active", ignoreCase = true)) {
-                        TextButton(onClick = { onGoalAction("pause") }) { Text("Pause") }
+                        TextButton(onClick = { onGoalAction("pause") }) { Text(stringResource(R.string.i18n_pause)) }
                     } else if (goalPhase.equals("paused", ignoreCase = true)) {
-                        TextButton(onClick = { onGoalAction("resume") }) { Text("Resume") }
+                        TextButton(onClick = { onGoalAction("resume") }) { Text(stringResource(R.string.i18n_resume)) }
                     }
                     if (!goalPhase.equals("complete", ignoreCase = true) && !goalPhase.equals("completed", ignoreCase = true)) {
-                        TextButton(onClick = { onGoalAction("complete") }) { Text("Complete") }
+                        TextButton(onClick = { onGoalAction("complete") }) { Text(stringResource(R.string.i18n_complete)) }
                     }
                 }
             }
@@ -183,6 +185,8 @@ private fun PhaseChip(phase: String) {
 private fun TodosCard(todos: List<TodoItemUi>) {
     var expanded by remember { mutableStateOf(false) }
     val doneCount = remember(todos) { todos.count { it.done } }
+    val expandedText = stringResource(R.string.i18n_expanded)
+    val collapsedText = stringResource(R.string.i18n_collapsed)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -191,13 +195,12 @@ private fun TodosCard(todos: List<TodoItemUi>) {
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = if (expanded) expandedText else collapsedText
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Tasks",
+                Text(text = stringResource(R.string.i18n_tasks),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -286,7 +289,7 @@ private fun PlanSummaryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title ?: "Plan",
+                    text = title ?: stringResource(R.string.i18n_plan_word),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -294,7 +297,7 @@ private fun PlanSummaryCard(
                 )
                 if (stepCount > 0) {
                     Text(
-                        text = if (stepCount == 1) "1 step" else "$stepCount steps",
+                        text = if (stepCount == 1) stringResource(R.string.i18n_one_step) else stringResource(R.string.i18n_steps_count, stepCount),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -336,8 +339,7 @@ private fun ContextPressureCard(pressure: Double, onOpenContext: (() -> Unit)? =
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Context",
+                Text(text = stringResource(R.string.i18n_context),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -390,7 +392,7 @@ fun PlanReviewSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = title?.takeIf { it.isNotBlank() } ?: "Plan",
+                    text = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.i18n_plan_word),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -405,8 +407,9 @@ fun PlanReviewSheet(
                     )
                 }
             }
+            val noPlanContentText = stringResource(R.string.i18n_no_plan_content)
             Text(
-                text = bodyText.ifBlank { "No plan content." },
+                text = bodyText.ifBlank { noPlanContentText },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (bodyText.isBlank()) {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -425,7 +428,7 @@ fun PlanReviewSheet(
                     .align(Alignment.End)
                     .padding(bottom = 8.dp),
             ) {
-                Text(text = "Close")
+                Text(text = stringResource(R.string.common_close))
             }
         }
     }
