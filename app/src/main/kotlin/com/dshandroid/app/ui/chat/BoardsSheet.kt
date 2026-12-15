@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,26 +68,26 @@ fun BoardsSheet(
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Work overview", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          Text("Read-only host boards", style = MaterialTheme.typography.bodySmall,
+          Text(stringResource(R.string.i18n_work_overview), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.i18n_read_only_host_boards), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.common_refresh)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
       error?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
       }
       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton(onClick = { tab = 0 }) { Text(if (tab == 0) "● Tasks" else "Tasks") }
-        TextButton(onClick = { tab = 1 }) { Text(if (tab == 1) "● Teams" else "Teams") }
+        TextButton(onClick = { tab = 0 }) { Text(if (tab == 0) stringResource(R.string.i18n_tab_tasks_selected) else stringResource(R.string.i18n_tasks)) }
+        TextButton(onClick = { tab = 1 }) { Text(if (tab == 1) stringResource(R.string.i18n_tab_teams_selected) else stringResource(R.string.i18n_teams)) }
       }
       if (workspaces.isEmpty()) {
-        Text("Register a workspace first — boards are workspace-scoped.", modifier = Modifier.padding(24.dp))
+        Text(stringResource(R.string.i18n_register_a_workspace_first_boards_are_workspace_scoped), modifier = Modifier.padding(24.dp))
       } else {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text("Workspace", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.i18n_workspace), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
           workspaces.take(8).forEach { ws ->
             val selected = ws.workspaceId == selectedWorkspaceId
             Text(
@@ -99,20 +102,20 @@ fun BoardsSheet(
         }
       }
       if (loading) {
-        Text("Loading boards…", modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(stringResource(R.string.i18n_loading_boards), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         CircularProgressIndicator(modifier = Modifier.padding(horizontal = 24.dp))
       }
       if (tab == 0) {
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          label = { Text("Search tasks") },
+          label = { Text(stringResource(R.string.i18n_search_tasks)) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
         Row(modifier = Modifier.padding(horizontal = 16.dp)) {
           TextButton(onClick = { showArchived = !showArchived }) {
-            Text(if (showArchived) "● Show archived" else "Hide archived")
+            Text(if (showArchived) stringResource(R.string.i18n_show_archived_selected) else stringResource(R.string.sessions_hide_archived))
           }
         }
         val board = taskBoard
@@ -128,7 +131,7 @@ fun BoardsSheet(
         ) {
           if (board != null && !board.available) {
             item(key = "__unavailable__", contentType = "empty") {
-              Text("No compatible task-board service on this host.", modifier = Modifier.padding(24.dp))
+              Text(stringResource(R.string.i18n_no_compatible_task_board_service_on_this_host), modifier = Modifier.padding(24.dp))
             }
           }
           items(tasks, key = { it.id }, contentType = { "task" }) { task ->
@@ -136,7 +139,7 @@ fun BoardsSheet(
               Row {
                 Text(task.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2)
                 Text(
-                  task.status + if (task.archivedAt != null) " · archived" else "",
+                  task.status + if (task.archivedAt != null) stringResource(R.string.i18n_archived_suffix) else "",
                   style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -144,27 +147,31 @@ fun BoardsSheet(
               if (task.description.isNotBlank()) {
                 Text(task.description, style = MaterialTheme.typography.bodySmall, maxLines = 3)
               }
+              val latestRunFmt = stringResource(R.string.i18n_latest_run)
+              val scheduleFmt = stringResource(R.string.i18n_schedule_mode)
+              val enabledSuffix = stringResource(R.string.i18n_enabled_suffix)
+              val errorFmt = stringResource(R.string.i18n_error_prefix)
               val latest = listOfNotNull(
-                task.latestResult?.let { "latest run: $it" },
+                task.latestResult?.let { latestRunFmt.format(it) },
                 task.latestSummary?.take(120),
-                task.scheduleMode?.let { "schedule: $it${if (task.scheduleEnabled == true) " (enabled)" else ""}" },
-                task.latestError?.take(120)?.let { "error: $it" },
+                task.scheduleMode?.let { scheduleFmt.format(it) + if (task.scheduleEnabled == true) enabledSuffix else "" },
+                task.latestError?.take(120)?.let { errorFmt.format(it) },
               ).joinToString("\n")
               if (latest.isNotBlank()) {
                 Text(latest, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
               task.parentId?.let {
-                Text("parent: $it", style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(R.string.i18n_parent_arg, it), style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
               }
               task.latestSessionId?.let { sid ->
-                TextButton(onClick = { onOpenSession(sid) }) { Text("Open execution session") }
+                TextButton(onClick = { onOpenSession(sid) }) { Text(stringResource(R.string.i18n_open_execution_session)) }
               }
             }
           }
           if (!loading && board?.available == true && tasks.isEmpty()) {
             item(key = "__empty__", contentType = "empty") {
-              Text("No matching tasks.", modifier = Modifier.padding(24.dp))
+              Text(stringResource(R.string.i18n_no_matching_tasks), modifier = Modifier.padding(24.dp))
             }
           }
         }
@@ -178,8 +185,8 @@ fun BoardsSheet(
           if (board != null && !board.available) {
             item(key = "__unavailable__", contentType = "empty") {
               Text(
-                if (board.code == "endpoint-missing") "The host team endpoint is not mounted — check the plugin is enabled."
-                else "No compatible teams service on this host.",
+                if (board.code == "endpoint-missing") stringResource(R.string.i18n_teams_endpoint_missing)
+                else stringResource(R.string.i18n_no_teams_service),
                 modifier = Modifier.padding(24.dp),
               )
             }
@@ -189,7 +196,7 @@ fun BoardsSheet(
           }
           if (!loading && board?.available == true && board.teams.isEmpty()) {
             item(key = "__empty__", contentType = "empty") {
-              Text("No teams in this workspace.", modifier = Modifier.padding(24.dp))
+              Text(stringResource(R.string.i18n_no_teams_in_this_workspace), modifier = Modifier.padding(24.dp))
             }
           }
         }
@@ -205,7 +212,7 @@ private fun TeamCard(team: Team, onOpenSession: (String) -> Unit) {
       Text(team.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
       Text(
         when {
-          team.halted -> "halted"
+          team.halted -> stringResource(R.string.i18n_halted)
           team.phase != null -> team.phase
           else -> ""
         },
@@ -215,14 +222,16 @@ private fun TeamCard(team: Team, onOpenSession: (String) -> Unit) {
     }
     HorizontalDivider()
     Text(
-      "${team.members.size} members · ${team.tasks.size} tasks · " +
-        if (team.deliverable && team.deliveryOk == true) "deliverable" else "delivery not confirmed",
+      if (team.deliverable && team.deliveryOk == true) stringResource(R.string.i18n_team_counts_deliverable, team.members.size, team.tasks.size)
+      else stringResource(R.string.i18n_team_counts_unconfirmed, team.members.size, team.tasks.size),
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (team.blockers.isNotEmpty() || team.warnings.isNotEmpty()) {
+      val blockedFmt = stringResource(R.string.i18n_blocked_prefix)
+      val warningFmt = stringResource(R.string.i18n_warning_prefix)
       Text(
-        (team.blockers.map { "blocked: $it" } + team.warnings.map { "warning: $it" }).joinToString("\n"),
+        (team.blockers.map { blockedFmt.format(it) } + team.warnings.map { warningFmt.format(it) }).joinToString("\n"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
       )
@@ -244,7 +253,7 @@ private fun TeamCard(team: Team, onOpenSession: (String) -> Unit) {
       )
     }
     team.captainSessionId?.let { sid ->
-      TextButton(onClick = { onOpenSession(sid) }) { Text("Open captain session") }
+      TextButton(onClick = { onOpenSession(sid) }) { Text(stringResource(R.string.i18n_open_captain_session)) }
     }
   }
 }

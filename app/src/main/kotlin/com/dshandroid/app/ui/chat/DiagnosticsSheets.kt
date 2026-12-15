@@ -132,9 +132,9 @@ fun DiagnosticsSheet(
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRefresh) { Text("↻ Refresh") }
-        TextButton(onClick = onShare, enabled = rows.isNotEmpty()) { Text("⤴ Share") }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.i18n_refresh)) }
+        TextButton(onClick = onShare, enabled = rows.isNotEmpty()) { Text(stringResource(R.string.i18n_share)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.i18n_close)) }
       }
 
       SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -142,10 +142,9 @@ fun DiagnosticsSheet(
       if (onSendTestNotification != null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
           Button(onClick = onSendTestNotification, modifier = Modifier.fillMaxWidth()) {
-            Text("Send test notification")
+            Text(stringResource(R.string.i18n_send_test_notification))
           }
-          Text(
-            text = "TEST — checks permission + channel + service delivery",
+          Text(text = stringResource(R.string.i18n_test_checks_permission_channel_service_delivery),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 6.dp),
@@ -178,8 +177,7 @@ fun DiagnosticsSheet(
           ) {
             if (loading) {
               item(key = "updating", contentType = "updating") {
-                Text(
-                  text = "Updating…",
+                Text(text = stringResource(R.string.market_updating),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -188,8 +186,7 @@ fun DiagnosticsSheet(
             }
             if (rows.isEmpty()) {
               item(key = "empty", contentType = "empty") {
-                Text(
-                  text = "No diagnostics yet — pull refresh.",
+                Text(text = stringResource(R.string.i18n_no_diagnostics_yet_pull_refresh),
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(16.dp),
@@ -338,8 +335,7 @@ fun DiagnosticsSheet(
             }
 
             item(key = "crash-header", contentType = "crash-header") {
-              Text(
-                text = "Gateway crash logs",
+              Text(text = stringResource(R.string.i18n_gateway_crash_logs),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -348,7 +344,7 @@ fun DiagnosticsSheet(
             crashLogs?.recovery?.let { recovery ->
               item(key = "crash-recovery", contentType = "crash-recovery") {
                 Text(
-                  text = "Recovery: enabled=${recovery.enabled ?: "—"} · supervised=${recovery.supervised ?: "—"} · supervisorPid=${recovery.supervisorPid ?: "—"}",
+                  text = stringResource(R.string.i18n_recovery_line, recovery.enabled ?: "—", recovery.supervised ?: "—", recovery.supervisorPid ?: "—"),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -358,8 +354,7 @@ fun DiagnosticsSheet(
             when {
               crashLogsLoading -> {
                 item(key = "crash-loading", contentType = "crash-loading") {
-                  Text(
-                    text = "Loading crash logs…",
+                  Text(text = stringResource(R.string.i18n_loading_crash_logs),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -378,8 +373,7 @@ fun DiagnosticsSheet(
               }
               crashLogs == null -> {
                 item(key = "crash-unavailable", contentType = "crash-unavailable") {
-                  Text(
-                    text = "Crash logs unavailable — pull refresh.",
+                  Text(text = stringResource(R.string.i18n_crash_logs_unavailable_pull_refresh),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -388,8 +382,7 @@ fun DiagnosticsSheet(
               }
               crashLogs.records.isEmpty() -> {
                 item(key = "crash-empty", contentType = "crash-empty") {
-                  Text(
-                    text = "No crash records.",
+                  Text(text = stringResource(R.string.i18n_no_crash_records),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -595,16 +588,15 @@ fun ProfilesSheet(
           onClick = onAutoSelect,
           enabled = !autoSelecting && profiles.size >= 2,
         ) {
-          Text(if (autoSelecting) "Probing…" else "Auto-select fastest")
+          Text(if (autoSelecting) stringResource(R.string.i18n_probing) else stringResource(R.string.i18n_auto_select_fastest))
         }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.i18n_close)) }
       }
 
       SheetErrorText(error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
       if (profiles.isEmpty()) {
-        Text(
-          text = "No saved gateways.",
+        Text(text = stringResource(R.string.i18n_no_saved_gateways),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),
@@ -676,17 +668,17 @@ private fun ProfileRowItem(
       if (isActive) {
         ActiveChip()
       } else {
-        TextButton(onClick = { onSwitch(profile) }) { Text("Switch") }
+        TextButton(onClick = { onSwitch(profile) }) { Text(stringResource(R.string.i18n_switch)) }
       }
       onEditRelay?.let { edit ->
-        TextButton(onClick = { edit(profile) }) { Text("E2EE") }
+        TextButton(onClick = { edit(profile) }) { Text(stringResource(R.string.i18n_e2ee)) }
       }
       if (canDelete) {
         TextButton(
           onClick = { onDelete(profile) },
           colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
         ) {
-          Text("Delete")
+          Text(stringResource(R.string.i18n_delete))
         }
       }
     }
@@ -701,8 +693,7 @@ private fun ActiveChip() {
       .background(colors.primary, CircleShape)
       .padding(horizontal = 8.dp, vertical = 2.dp),
   ) {
-    Text(
-      text = "Active",
+    Text(text = stringResource(R.string.models_active),
       style = MaterialTheme.typography.labelSmall,
       color = colors.onPrimary,
       fontWeight = FontWeight.Medium,

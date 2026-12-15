@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -125,7 +128,7 @@ fun SkillsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         if (inDetail) {
-          TextButton(onClick = onBack) { Text("‹ Back") }
+          TextButton(onClick = onBack) { Text(stringResource(R.string.market_back)) }
         }
         Text(
           text = androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_skills),
@@ -134,9 +137,9 @@ fun SkillsSheet(
           modifier = Modifier.weight(1f),
         )
         if (!inDetail) {
-          TextButton(onClick = onRefresh, enabled = !loading) { Text("↻ Refresh") }
+          TextButton(onClick = onRefresh, enabled = !loading) { Text(stringResource(R.string.i18n_refresh)) }
         }
-        TextButton(onClick = onDismiss) { Text("✕ Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.i18n_close)) }
       }
 
       if (inDetail) {
@@ -164,8 +167,7 @@ fun SkillsSheet(
             ) {
               CircularProgressIndicator(Modifier.size(18.dp))
               Spacer(Modifier.width(12.dp))
-              Text(
-                text = "Loading…",
+              Text(text = stringResource(R.string.common_loading),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -173,8 +175,7 @@ fun SkillsSheet(
           }
 
           rows.isEmpty() -> {
-            Text(
-              text = "No skills provided by this host.",
+            Text(text = stringResource(R.string.i18n_no_skills_provided_by_this_host),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(16.dp),
@@ -194,8 +195,7 @@ fun SkillsSheet(
                   ) {
                     CircularProgressIndicator(Modifier.size(18.dp))
                     Spacer(Modifier.width(12.dp))
-                    Text(
-                      text = "Loading…",
+                    Text(text = stringResource(R.string.common_loading),
                       style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -243,7 +243,7 @@ private fun SkillRowItem(
       }
       val descriptionText = row.description?.takeIf { it.isNotBlank() }
       Text(
-        text = descriptionText ?: "No description",
+        text = descriptionText ?: stringResource(R.string.i18n_no_description),
         style = MaterialTheme.typography.bodyMedium,
         color = if (descriptionText == null) {
           MaterialTheme.colorScheme.onSurfaceVariant
@@ -264,16 +264,14 @@ private fun SkillRowItem(
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 shape = RoundedCornerShape(percent = 50),
               ) {
-                Text(
-                  text = "Model-invocable",
+                Text(text = stringResource(R.string.i18n_model_invocable),
                   style = MaterialTheme.typography.labelSmall,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
               }
             }
             false -> {
-              Text(
-                text = "Disabled",
+              Text(text = stringResource(R.string.i18n_disabled),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.error,
@@ -317,8 +315,7 @@ private fun SkillDetailContent(
   Column(
     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
   ) {
-    Text(
-      text = "Skill details",
+    Text(text = stringResource(R.string.i18n_skill_details),
       style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.SemiBold,
     )
@@ -331,8 +328,7 @@ private fun SkillDetailContent(
         ) {
           CircularProgressIndicator(Modifier.size(18.dp))
           Spacer(Modifier.width(12.dp))
-          Text(
-            text = "Loading skill…",
+          Text(text = stringResource(R.string.i18n_loading_skill),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -346,7 +342,7 @@ private fun SkillDetailContent(
           color = MaterialTheme.colorScheme.error,
           modifier = Modifier.padding(vertical = 8.dp),
         )
-        TextButton(onClick = onRefresh) { Text("Retry") }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.i18n_retry)) }
       }
 
       detail != null -> {
@@ -359,8 +355,7 @@ private fun SkillDetailContent(
         }
         detail.whenToUse?.takeIf { it.isNotBlank() }?.let { whenToUseText ->
           Spacer(Modifier.height(12.dp))
-          Text(
-            text = "When to use",
+          Text(text = stringResource(R.string.i18n_when_to_use),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
           )
@@ -372,16 +367,14 @@ private fun SkillDetailContent(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-          text = "Model: ${invocableLabel(detail.modelInvocable)} · " +
-            "Manual: ${invocableLabel(detail.userInvocable)}",
+          text = stringResource(R.string.i18n_skill_model_manual, invocableLabel(detail.modelInvocable), invocableLabel(detail.userInvocable)),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         val contentText = detail.content?.takeIf { it.isNotEmpty() }
         if (contentText == null) {
-          Text(
-            text = "No readable body for this skill.",
+          Text(text = stringResource(R.string.i18n_no_readable_body_for_this_skill),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -396,8 +389,7 @@ private fun SkillDetailContent(
         }
         if (detail.truncated) {
           Spacer(Modifier.height(8.dp))
-          Text(
-            text = "Showing first 100,000 characters.",
+          Text(text = stringResource(R.string.i18n_showing_first_100_000_characters),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -409,8 +401,9 @@ private fun SkillDetailContent(
   }
 }
 
+@Composable
 private fun invocableLabel(value: Boolean?): String = when (value) {
-  true -> "allowed"
-  false -> "disabled"
-  null -> "unknown"
+  true -> stringResource(R.string.i18n_invocable_allowed)
+  false -> stringResource(R.string.i18n_invocable_disabled)
+  null -> stringResource(R.string.i18n_unknown)
 }

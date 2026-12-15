@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -109,7 +112,7 @@ fun TurnDiffSheet(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       error?.takeIf { it.isNotBlank() }?.let { errorText ->
@@ -129,10 +132,10 @@ fun TurnDiffSheet(
           horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
         ) {
           if (onForkFromHere != null) {
-            TextButton(onClick = onForkFromHere) { Text("Fork from here") }
+            TextButton(onClick = onForkFromHere) { Text(stringResource(R.string.i18n_fork_from_here)) }
           }
           if (onAskRevert != null) {
-            TextButton(onClick = onAskRevert) { Text("Ask agent to revert") }
+            TextButton(onClick = onAskRevert) { Text(stringResource(R.string.i18n_ask_agent_to_revert_2)) }
           }
         }
       }
@@ -186,8 +189,7 @@ private fun TurnFileList(
         ) {
           CircularProgressIndicator(Modifier.size(18.dp))
           Spacer(Modifier.width(12.dp))
-          Text(
-            text = "Loading…",
+          Text(text = stringResource(R.string.common_loading),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -196,8 +198,7 @@ private fun TurnFileList(
     }
     if (!loading && !hasError && files.isEmpty()) {
       item(key = "empty", contentType = "empty") {
-        Text(
-          text = "No recorded file changes for this turn.",
+        Text(text = stringResource(R.string.i18n_no_recorded_file_changes_for_this_turn),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(16.dp),
@@ -259,7 +260,7 @@ private fun TurnDiffBody(
     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    TextButton(onClick = onBackToFiles) { Text("‹ Files") }
+    TextButton(onClick = onBackToFiles) { Text(stringResource(R.string.i18n_files_2)) }
     if (file != null) {
       Column(Modifier.weight(1f)) {
         Text(
@@ -290,8 +291,7 @@ private fun TurnDiffBody(
       ) {
         CircularProgressIndicator()
         Spacer(Modifier.height(12.dp))
-        Text(
-          text = "Loading diff…",
+        Text(text = stringResource(R.string.i18n_loading_diff),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -299,8 +299,7 @@ private fun TurnDiffBody(
     }
 
     diffText.isNullOrBlank() -> {
-      Text(
-        text = "No diff available.",
+      Text(text = stringResource(R.string.i18n_no_diff_available),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -331,8 +330,7 @@ private fun TurnDiffBody(
         }
         if (allLines.size > MAX_DIFF_LINES) {
           Spacer(Modifier.height(8.dp))
-          Text(
-            text = "Showing the first $MAX_DIFF_LINES of ${allLines.size} lines.",
+          Text(text = stringResource(R.string.i18n_showing_the_first_arg_of_arg_lines, MAX_DIFF_LINES, allLines.size),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

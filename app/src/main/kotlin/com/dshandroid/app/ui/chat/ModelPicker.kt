@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -315,13 +318,12 @@ fun ModelPickerSheet(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = "Select model",
+        Text(text = stringResource(R.string.i18n_select_model),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onDismiss) { Text("Close") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
       }
 
       if (loading && parsed.models.isNotEmpty()) {
@@ -338,8 +340,7 @@ fun ModelPickerSheet(
       }
 
       if (parsed.efforts.isNotEmpty()) {
-        Text(
-          text = "Reasoning effort",
+        Text(text = stringResource(R.string.i18n_reasoning_effort),
           style = MaterialTheme.typography.labelLarge,
           modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
         )
@@ -375,8 +376,7 @@ fun ModelPickerSheet(
           ) {
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
-            Text(
-              text = "Loading models…",
+            Text(text = stringResource(R.string.i18n_loading_models),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -385,8 +385,7 @@ fun ModelPickerSheet(
 
         parsed.models.isEmpty() -> {
           if (error.isNullOrBlank()) {
-            Text(
-              text = "No models available.",
+            Text(text = stringResource(R.string.i18n_no_models_available),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(16.dp),

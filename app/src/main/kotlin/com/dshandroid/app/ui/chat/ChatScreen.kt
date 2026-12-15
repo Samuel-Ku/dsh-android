@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui.chat
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -192,13 +195,13 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_pending_ops)) }, onClick = { menuOpen = false; vm.refreshPendingOps(); opsOpen = true })
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_skills)) }, onClick = { menuOpen = false; vm.loadSkills(); skillsOpen = true })
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.chat_menu_schedules)) }, onClick = { menuOpen = false; vm.loadSchedules(); schedulesOpen = true })
-                            DropdownMenuItem(text = { Text("Permission preset") }, onClick = { menuOpen = false; vm.loadPermissionCatalog(); permOpen = true })
-                            DropdownMenuItem(text = { Text("Prompt queue") }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
-                            DropdownMenuItem(text = { Text("Session note") }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
-                            DropdownMenuItem(text = { Text("Session cost") }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.i18n_permission_preset)) }, onClick = { menuOpen = false; vm.loadPermissionCatalog(); permOpen = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.i18n_prompt_queue)) }, onClick = { menuOpen = false; vm.loadQueue(sessionId); queueOpen = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.i18n_session_note)) }, onClick = { menuOpen = false; vm.loadSessionNote(sessionId); noteOpen = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.i18n_session_cost)) }, onClick = { menuOpen = false; vm.loadSessionCost(sessionId); costOpen = true })
                             DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_context_details)) }, onClick = { menuOpen = false; vm.loadContextDetail(sessionId); contextOpen = true })
-                            DropdownMenuItem(text = { Text(if (state.exportLoading) "Exporting…" else "Export session (.zip)") }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
-                            DropdownMenuItem(text = { Text("Task board & teams") }, onClick = {
+                            DropdownMenuItem(text = { Text(if (state.exportLoading) stringResource(R.string.i18n_exporting) else stringResource(R.string.i18n_export_session_zip)) }, onClick = { menuOpen = false; vm.exportSession(sessionId) })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.i18n_task_board_teams)) }, onClick = {
                                 menuOpen = false
                                 val wsId = boardsWorkspaceId
                                     ?: state.sessions.firstOrNull { it.sessionId == sessionId }?.workspaceId
@@ -233,7 +236,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 Text(state.chatError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
             if (state.exportLoading) {
-                Text("Exporting session…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                Text(stringResource(R.string.i18n_exporting_session), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             }
             state.exportError?.let { err ->
                 Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
@@ -288,7 +291,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
             if (state.liveReasoning.isNotEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("Reasoning", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.models_reasoning_label), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         Text(
                             text = state.liveReasoning.joinToString("") { it.text },
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -348,14 +351,14 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
                     sessionOutbox.take(3).forEach { entry ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Queued: ${entry.text.take(60)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text(stringResource(R.string.i18n_queued_arg, entry.text.take(60)), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1)
                             TextButton(onClick = { vm.discardOutboxEntry(entry.id) }) { Text("✕") }
                         }
                     }
                     OutlinedButton(
                         onClick = { vm.flushOutbox() },
                         enabled = !state.outboxFlushing && !state.sending,
-                    ) { Text(if (state.outboxFlushing) "Sending queued…" else "Send queued (${sessionOutbox.size}) now") }
+                    ) { Text(if (state.outboxFlushing) stringResource(R.string.i18n_sending_queued) else stringResource(R.string.i18n_send_queued_now, sessionOutbox.size)) }
                 }
             }
             Composer(
@@ -370,10 +373,10 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         var title by remember { mutableStateOf(state.currentTitle) }
         AlertDialog(
             onDismissRequest = { renameOpen = false },
-            title = { Text("Rename session") },
+            title = { Text(stringResource(R.string.i18n_rename_session)) },
             text = { OutlinedTextField(title, { title = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { vm.renameSession(sessionId, title.trim()); renameOpen = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { renameOpen = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { vm.renameSession(sessionId, title.trim()); renameOpen = false }) { Text(stringResource(R.string.models_save_btn)) } },
+            dismissButton = { TextButton(onClick = { renameOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     if (modelsOpen) {
@@ -421,9 +424,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     state.scheduleFeedback?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     state.schedulesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (state.schedulesLoading) Text("Loading schedules…")
+                    if (state.schedulesLoading) Text(stringResource(R.string.i18n_loading_schedules))
                     if (!state.schedulesLoading && state.scheduleTasks.isEmpty() && state.schedulesError == null) {
-                        Text("No schedules on this host.")
+                        Text(stringResource(R.string.i18n_no_schedules_on_this_host))
                     }
                     state.scheduleTasks.forEach { task ->
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -437,34 +440,34 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { vm.loadScheduleHistory(task); historyOpen = true }) { Text("History", maxLines = 1) }
-                                TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text("Edit", maxLines = 1) }
+                                TextButton(onClick = { vm.loadScheduleHistory(task); historyOpen = true }) { Text(stringResource(R.string.i18n_history), maxLines = 1) }
+                                TextButton(onClick = { editingSchedule = task; editorOpen = true }, enabled = !state.scheduleSaving) { Text(stringResource(R.string.models_edit_btn), maxLines = 1) }
                                 TextButton(
                                     onClick = { vm.runSchedule(task) },
                                     enabled = !state.scheduleSaving && !task.executionActive,
-                                ) { Text("Run now", maxLines = 1) }
+                                ) { Text(stringResource(R.string.i18n_run_now), maxLines = 1) }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (task.status == "active" || task.status == "paused") {
                                     TextButton(onClick = { vm.toggleSchedule(task) }, enabled = !state.scheduleSaving) {
-                                        Text(if (task.status == "active") "Pause" else "Resume", maxLines = 1)
+                                        Text(if (task.status == "active") stringResource(R.string.i18n_pause) else stringResource(R.string.i18n_resume), maxLines = 1)
                                     }
                                 }
                                 TextButton(
                                     onClick = { deleteConfirm = task },
                                     enabled = !state.scheduleSaving,
                                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                ) { Text("Delete", maxLines = 1) }
+                                ) { Text(stringResource(R.string.i18n_delete), maxLines = 1) }
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.loadSchedules() }) { Text("Refresh") } },
+            confirmButton = { TextButton(onClick = { vm.loadSchedules() }) { Text(stringResource(R.string.common_refresh)) } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { editingSchedule = null; editorOpen = true }) { Text("New task") }
-                    TextButton(onClick = { schedulesOpen = false }) { Text("Close") }
+                    TextButton(onClick = { editingSchedule = null; editorOpen = true }) { Text(stringResource(R.string.i18n_new_task)) }
+                    TextButton(onClick = { schedulesOpen = false }) { Text(stringResource(R.string.common_close)) }
                 }
             },
         )
@@ -473,66 +476,66 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         val page = state.scheduleHistoryPage
         AlertDialog(
             onDismissRequest = { historyOpen = false },
-            title = { Text("Delivery history · ${state.historyTask.title}", maxLines = 2) },
+            title = { Text(stringResource(R.string.i18n_delivery_history_arg, state.historyTask.title), maxLines = 2) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     state.historyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (state.historyLoading) Text("Loading deliveries…")
-                    if (!state.historyLoading && page?.records.isNullOrEmpty()) Text("No saved deliveries.")
+                    if (state.historyLoading) Text(stringResource(R.string.i18n_loading_deliveries))
+                    if (!state.historyLoading && page?.records.isNullOrEmpty()) Text(stringResource(R.string.i18n_no_saved_deliveries))
                     page?.records?.forEach { record ->
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             val status = state.deliveryStatuses[record.messageId]
                             Text(
                                 when (status) {
-                                    null -> "Delivered"
-                                    "checking" -> "Delivered · checking execution"
-                                    "pending" -> "Delivered · still in inbox"
-                                    "running" -> "Running"
-                                    "completed" -> "Turn completed"
-                                    "aborted" -> "Turn aborted"
-                                    "failed" -> "Turn failed or did not complete"
-                                    else -> "Delivered · execution unverified"
+                                    null -> stringResource(R.string.i18n_delivered)
+                                    "checking" -> stringResource(R.string.i18n_delivered_checking)
+                                    "pending" -> stringResource(R.string.i18n_delivered_inbox)
+                                    "running" -> stringResource(R.string.i18n_running_word)
+                                    "completed" -> stringResource(R.string.i18n_turn_completed)
+                                    "aborted" -> stringResource(R.string.i18n_turn_aborted)
+                                    "failed" -> stringResource(R.string.i18n_turn_failed_incomplete)
+                                    else -> stringResource(R.string.i18n_delivered_unverified)
                                 },
                                 fontWeight = FontWeight.SemiBold,
                             )
                             val sched = record.scheduledAt?.let { formatEpoch(it) }
                             val deliv = record.deliveredAt?.let { formatEpoch(it) }
-                            Text("Scheduled: ${sched ?: "?"} · Delivered: ${deliv ?: "?"}", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.i18n_scheduled_delivered, sched ?: "?", deliv ?: "?"), style = MaterialTheme.typography.bodySmall)
                             record.prompt?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { vm.checkDelivery(record) }) { Text("Check execution", maxLines = 1) }
+                                TextButton(onClick = { vm.checkDelivery(record) }) { Text(stringResource(R.string.i18n_check_execution), maxLines = 1) }
                                 record.targetSessionId?.let { sid ->
                                     TextButton(onClick = { vm.openSession(sid); historyOpen = false; schedulesOpen = false }) {
-                                        Text("Open session", maxLines = 1)
+                                        Text(stringResource(R.string.i18n_open_session), maxLines = 1)
                                     }
                                 }
                             }
                         }
                     }
                     page?.let {
-                        if (it.partial) Text("Earlier records were pruned or are unavailable.", style = MaterialTheme.typography.bodySmall)
+                        if (it.partial) Text(stringResource(R.string.i18n_earlier_records_were_pruned_or_are_unavailable), style = MaterialTheme.typography.bodySmall)
                         if (it.nextBefore != null) {
-                            TextButton(onClick = { vm.loadMoreScheduleHistory() }) { Text("Load earlier records") }
+                            TextButton(onClick = { vm.loadMoreScheduleHistory() }) { Text(stringResource(R.string.i18n_load_earlier_records)) }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { historyOpen = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { historyOpen = false }) { Text(stringResource(R.string.common_close)) } },
         )
     }
     deleteConfirm?.let { task ->
         AlertDialog(
             onDismissRequest = { deleteConfirm = null },
-            title = { Text("Delete automation?") },
-            text = { Text("Delete \"${task.title}\" and its saved delivery history? Already delivered messages remain.") },
+            title = { Text(stringResource(R.string.i18n_delete_automation)) },
+            text = { Text(stringResource(R.string.i18n_delete_arg_and_its_saved_delivery_history_already_delive, task.title)) },
             confirmButton = {
                 TextButton(onClick = { vm.deleteSchedule(task); deleteConfirm = null }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.i18n_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     if (editorOpen) {
@@ -560,15 +563,15 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         var eCwd by remember(task?.id) { mutableStateOf(task?.targetCwd ?: "") }
         AlertDialog(
             onDismissRequest = { editorOpen = false },
-            title = { Text(if (task == null) "New automation" else "Edit automation") },
+            title = { Text(if (task == null) stringResource(R.string.i18n_new_automation) else stringResource(R.string.i18n_edit_automation)) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(eTitle, { eTitle = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(ePrompt, { ePrompt = it }, label = { Text("Instructions") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
-                    Text("Trigger", style = MaterialTheme.typography.labelMedium)
+                    OutlinedTextField(eTitle, { eTitle = it }, label = { Text(stringResource(R.string.models_name_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(ePrompt, { ePrompt = it }, label = { Text(stringResource(R.string.i18n_instructions)) }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+                    Text(stringResource(R.string.i18n_trigger), style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf("at", "after", "every", "daily", "weekly", "cron", "rrule").forEach { k ->
                             TextButton(onClick = { eKind = k }) {
@@ -577,35 +580,35 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                         }
                     }
                     val timingLabel = when (eKind) {
-                        "after" -> "Delay in seconds"
-                        "every" -> "Interval in seconds (min 60)"
-                        "cron" -> "Five-field cron expression"
-                        "rrule" -> "DTSTART + RRULE"
-                        "at" -> "Date and time (YYYY-MM-DD HH:mm or RFC 3339 with offset)"
-                        else -> "Local time (HH:mm)"
+                        "after" -> stringResource(R.string.i18n_timing_delay_seconds)
+                        "every" -> stringResource(R.string.i18n_timing_interval_seconds)
+                        "cron" -> stringResource(R.string.i18n_timing_cron)
+                        "rrule" -> stringResource(R.string.i18n_timing_rrule)
+                        "at" -> stringResource(R.string.i18n_timing_at)
+                        else -> stringResource(R.string.i18n_timing_local)
                     }
                     OutlinedTextField(eTiming, { eTiming = it }, label = { Text(timingLabel) }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
                     if (eKind in listOf("at", "daily", "weekly", "cron")) {
-                        OutlinedTextField(eZone, { eZone = it }, label = { Text("IANA time zone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(eZone, { eZone = it }, label = { Text(stringResource(R.string.i18n_iana_time_zone)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     if (eKind == "weekly") {
-                        OutlinedTextField(eWeekdays, { eWeekdays = it }, label = { Text("Weekdays (1=Mon..7=Sun)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(eWeekdays, { eWeekdays = it }, label = { Text(stringResource(R.string.i18n_weekdays_1_mon_7_sun)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    Text("Deliver to", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.i18n_deliver_to), style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("session" to "Existing session", "new_once" to "New once, reuse", "new" to "New each time").forEach { (v, label) ->
-                            TextButton(onClick = { eDest = v }) { Text(if (eDest == v) "● $label" else label) }
+                        listOf("session" to R.string.i18n_dest_existing_session, "new_once" to R.string.i18n_dest_new_once, "new" to R.string.i18n_dest_new_each).forEach { (v, labelRes) ->
+                            TextButton(onClick = { eDest = v }) { Text(if (eDest == v) "● " + stringResource(labelRes) else stringResource(labelRes)) }
                         }
                     }
                     if (eDest == "session") {
-                        Text("Session", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.i18n_session), style = MaterialTheme.typography.labelMedium)
                         state.sessions.take(8).forEach { s ->
                             TextButton(onClick = { eSessionId = s.sessionId }) {
                                 Text((if (eSessionId == s.sessionId) "● " else "") + s.title.ifBlank { s.sessionId.take(8) }, maxLines = 1)
                             }
                         }
                     } else {
-                        OutlinedTextField(eCwd, { eCwd = it }, label = { Text("Workspace path on host (blank = default)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(eCwd, { eCwd = it }, label = { Text(stringResource(R.string.i18n_workspace_path_on_host_blank_default)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     state.schedulesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -617,9 +620,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                         editorOpen = false
                     },
                     enabled = !state.scheduleSaving && eTitle.isNotBlank() && ePrompt.isNotBlank(),
-                ) { Text(if (state.scheduleSaving) "Saving…" else "Save to host") }
+                ) { Text(if (state.scheduleSaving) stringResource(R.string.i18n_saving) else stringResource(R.string.i18n_save_to_host)) }
             },
-            dismissButton = { TextButton(onClick = { editorOpen = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { editorOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     if (approvalHistoryOpen) {
@@ -701,13 +704,14 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
         val files = state.turnChanges?.files?.map { it.path } ?: emptyList()
         AlertDialog(
             onDismissRequest = { revertAskOpen = false },
-            title = { Text("Ask agent to revert?") },
+            title = { Text(stringResource(R.string.i18n_ask_agent_to_revert)) },
             text = {
                 Text(
-                    "This sends a prompt asking the agent to revert the changes from seq " +
-                        "${state.turnChangesSeq ?: "?"}" +
-                        if (files.isNotEmpty()) ": " + files.take(5).joinToString(", ") else "" +
-                        "."
+                    stringResource(
+                        R.string.i18n_revert_ask_intro,
+                        state.turnChangesSeq ?: "?",
+                        if (files.isNotEmpty()) ": " + files.take(5).joinToString(", ") else ".",
+                    )
                 )
             },
             confirmButton = {
@@ -715,9 +719,9 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                     revertAskOpen = false
                     val seq = state.turnChangesSeq ?: return@TextButton
                     vm.askRevertTurn(sessionId, seq, files)
-                }) { Text("Send revert-ask") }
+                }) { Text(stringResource(R.string.i18n_send_revert_ask)) }
             },
-            dismissButton = { TextButton(onClick = { revertAskOpen = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { revertAskOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     if (subagentsOpen) {
@@ -835,22 +839,17 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
     explainApproval?.let { approval ->
         AlertDialog(
             onDismissRequest = { explainApproval = null },
-            title = { Text("Generate AI summary?") },
+            title = { Text(stringResource(R.string.i18n_generate_ai_summary)) },
             text = {
-                Text(
-                    "This sends the approval's tool name and review reason to the current " +
-                        "session model for a short summary. It uses tokens; the full " +
-                        "conversation and tool arguments are not sent. The summary is " +
-                        "reference only — Allow/Reject are unchanged."
-                )
+                Text(stringResource(R.string.i18n_explain_dialog_text))
             },
             confirmButton = {
                 TextButton(onClick = {
                     explainApproval = null
                     vm.explainApproval(sessionId, approval.approvalId, approval.reason)
-                }) { Text("Generate") }
+                }) { Text(stringResource(R.string.i18n_generate)) }
             },
-            dismissButton = { TextButton(onClick = { explainApproval = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { explainApproval = null }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
 
@@ -889,7 +888,7 @@ fun ChatScreen(state: AppUiState, vm: AppViewModel, onBack: () -> Unit) {
                     ChatPrefRow("Hide tool calls", cp.hideToolCalls) { vm.setComposerPrefs(cp.copy(hideToolCalls = it)) }
                 }
             },
-            confirmButton = { TextButton(onClick = { navSettingsOpen = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { navSettingsOpen = false }) { Text(stringResource(R.string.common_close)) } },
         )
     }
 }
@@ -938,7 +937,7 @@ private fun ChatList(state: AppUiState, vm: AppViewModel, sessionId: String, rea
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.hasMoreHistory) {
             item(key = "older", contentType = "older") {
-                OutlinedButton(onClick = { vm.loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("Load older messages") }
+                OutlinedButton(onClick = { vm.loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.i18n_load_older_messages)) }
             }
         }
         items(visibleEvents, key = { it.seq }, contentType = { it.type }) { event ->
@@ -960,7 +959,7 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text(if (isUser) "You" else "DSH", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(if (isUser) stringResource(R.string.i18n_you) else "DSH", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     parsed.blocks.forEach { block -> BlockView(block, state, vm, sessionId, onImageClick) }
                     // Read-aloud (#19): finalized assistant replies only; text blocks
                     // only (no reasoning/tool payloads). Explicit tap, never autoplay.
@@ -999,11 +998,11 @@ private fun EventRow(event: ChatEvent, state: AppUiState, vm: AppViewModel, sess
         "turn/end" -> {
             val reason = event.data["reason"]?.toString()?.trim('"') ?: ""
             if (reason.contains("error", ignoreCase = true)) {
-                Text("Turn ended with error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.i18n_turn_ended_with_error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
         "workspace/changes" -> {
-            OutlinedButton(onClick = { onTurnChanges(event.seq) }) { Text("View turn changes") }
+            OutlinedButton(onClick = { onTurnChanges(event.seq) }) { Text(stringResource(R.string.i18n_view_turn_changes)) }
         }
         "agent/error" -> Text(
             event.data["message"]?.toString()?.trim('"') ?: "Agent error",
@@ -1020,7 +1019,7 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
         is ParsedBlock.Thinking -> {
             var expanded by remember(block.text.hashCode()) { mutableStateOf(false) }
             Column {
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "▾ Reasoning" else "▸ Reasoning") }
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) stringResource(R.string.i18n_reasoning_expanded) else stringResource(R.string.i18n_reasoning_collapsed)) }
                 if (expanded) Text(block.text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
         }
@@ -1037,14 +1036,14 @@ private fun BlockView(block: ParsedBlock, state: AppUiState, vm: AppViewModel, s
                             block.ref.attachmentId,
                             block.ref.name ?: "image-${block.ref.attachmentId.takeLast(8)}.png",
                         )
-                    }) { Text("Save original") }
+                    }) { Text(stringResource(R.string.i18n_save_original)) }
                 }
             } else {
                 LaunchedEffect(block.ref.attachmentId) { vm.ensureAttachmentImage(sessionId, block.ref) }
-                Text("[image: ${block.ref.name ?: "attachment"}]", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.i18n_image_named, block.ref.name ?: stringResource(R.string.i18n_attachment_fallback)), style = MaterialTheme.typography.bodySmall)
             }
         }
-        is ParsedBlock.FileRef -> Text("[file: ${block.name ?: block.ref.name ?: "attachment"}]", style = MaterialTheme.typography.bodySmall)
+        is ParsedBlock.FileRef -> Text(stringResource(R.string.i18n_file_named, block.name ?: block.ref.name ?: stringResource(R.string.i18n_attachment_fallback)), style = MaterialTheme.typography.bodySmall)
         is ParsedBlock.ToolCall -> if (!state.composerPrefs.hideToolCalls) {
             ToolLine(name = block.name, body = block.argumentsJson, isError = false)
         }
@@ -1063,9 +1062,9 @@ private fun Base64Image(base64: String, onClick: (() -> Unit)? = null) {
         } catch (_: Exception) { null }
     }
     if (bitmap != null) {
-        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "image", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier))
+        Image(bitmap = bitmap.asImageBitmap(), contentDescription = stringResource(R.string.i18n_image_2), contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier))
     } else {
-        Text("[image]", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.i18n_image), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1107,20 +1106,20 @@ private fun ApprovalCard(
 ) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Text("Approval: $toolName", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.i18n_approval_arg, toolName), fontWeight = FontWeight.Bold)
             if (!reason.isNullOrBlank()) Text(reason, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Button(onClick = onAllow) { Text("Allow once") }
-                OutlinedButton(onClick = onReject) { Text("Reject") }
+                Button(onClick = onAllow) { Text(stringResource(R.string.i18n_allow_once)) }
+                OutlinedButton(onClick = onReject) { Text(stringResource(R.string.i18n_reject)) }
             }
             // B13: on-demand AI summary for auto-review denials only (consent in caller).
             if (onExplain != null) {
                 OutlinedButton(onClick = onExplain, enabled = !summaryLoading && summaryText == null, modifier = Modifier.padding(top = 6.dp)) {
-                    Text(if (summaryLoading) "Summarizing…" else "Explain (AI summary, uses tokens)")
+                    Text(if (summaryLoading) stringResource(R.string.i18n_summarizing) else stringResource(R.string.i18n_explain_ai_summary))
                 }
             }
             summaryText?.let {
-                Text("AI summary (reference only): $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                Text(stringResource(R.string.i18n_ai_summary_reference_only_arg, it), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }
@@ -1132,7 +1131,7 @@ private fun QuestionCard(q: com.dshandroid.app.data.RealtimeFrame.QuestionReques
     val selections = remember(q.rpcId) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Text("Question", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.i18n_question), fontWeight = FontWeight.Bold)
             q.questions.forEach { question ->
                 Text(question.question, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
                 val selected = selections.value[question.id] ?: emptySet()
@@ -1151,7 +1150,7 @@ private fun QuestionCard(q: com.dshandroid.app.data.RealtimeFrame.QuestionReques
                     }
                 }
             }
-            OutlinedTextField(value = custom, onValueChange = { custom = it }, label = { Text("Custom answer (optional)") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            OutlinedTextField(value = custom, onValueChange = { custom = it }, label = { Text(stringResource(R.string.i18n_custom_answer_optional)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             Button(
                 onClick = {
                     val answers = q.questions.map { question ->
@@ -1160,7 +1159,7 @@ private fun QuestionCard(q: com.dshandroid.app.data.RealtimeFrame.QuestionReques
                     onSubmit(answers)
                 },
                 modifier = Modifier.padding(top = 8.dp),
-            ) { Text("Submit answer") }
+            ) { Text(stringResource(R.string.i18n_submit_answer)) }
         }
     }
 }
@@ -1281,6 +1280,6 @@ private fun Composer(
                 )
             }
         }
-        if (preparing) Text("Preparing attachment…", style = MaterialTheme.typography.bodySmall)
+        if (preparing) Text(stringResource(R.string.i18n_preparing_attachment), style = MaterialTheme.typography.bodySmall)
     }
 }
