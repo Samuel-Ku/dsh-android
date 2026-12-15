@@ -13,6 +13,8 @@ import com.dshandroid.app.settings.ConfigStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +84,18 @@ data class SupportSection(
     val pluginReadme: com.dshandroid.app.data.PluginReadme? = null,
     val pluginReadmeLoading: Boolean = false,
     val pluginReadmeError: String? = null,
+    // Step S4b: model settings (tickets 15/16) grouped with host config/diagnostics.
+    val modelSettings: com.dshandroid.app.data.ModelSettingsSnapshot? = null,
+    val modelSettingsLoading: Boolean = false,
+    val modelSettingsError: String? = null,
+    val modelEditDrafts: List<com.dshandroid.app.data.ProviderEditDraft> = emptyList(),
+    val modelSettingsSaving: Boolean = false,
+    val modelSettingsEditError: String? = null,
+    val modelSettingsEditNotice: String? = null,
+    val discoveredModels: List<com.dshandroid.app.data.DiscoveredModel> = emptyList(),
+    val discoveredModelsFor: String? = null,
+    val modelSettingsDiscovering: Boolean = false,
+    val modelSettingsDiscoverError: String? = null,
 )
 
 /** Cross-section snapshot the diagnostics text needs from the facade (config/profiles/realtime/sessions/presets live outside Support until S4). */
@@ -152,6 +166,17 @@ internal fun AppUiState.withSupportSection(s: SupportSection): AppUiState = copy
     pluginReadme = s.pluginReadme,
     pluginReadmeLoading = s.pluginReadmeLoading,
     pluginReadmeError = s.pluginReadmeError,
+    modelSettings = s.modelSettings,
+    modelSettingsLoading = s.modelSettingsLoading,
+    modelSettingsError = s.modelSettingsError,
+    modelEditDrafts = s.modelEditDrafts,
+    modelSettingsSaving = s.modelSettingsSaving,
+    modelSettingsEditError = s.modelSettingsEditError,
+    modelSettingsEditNotice = s.modelSettingsEditNotice,
+    discoveredModels = s.discoveredModels,
+    discoveredModelsFor = s.discoveredModelsFor,
+    modelSettingsDiscovering = s.modelSettingsDiscovering,
+    modelSettingsDiscoverError = s.modelSettingsDiscoverError,
 )
 
 /**
@@ -718,4 +743,261 @@ class SupportController(
             )
         }
     }
+    // ---------- model settings (tickets 15/16, Step S4b) ----------
+
+    /**
+     * Loads the read-only Models & providers snapshot: llm.providers +
+     * settings.describe in parallel, then a credentials.describe presence
+     * probe for the derived refs only. Credential values are never
+     * requested; presence booleans are joined into sanitized rows.
+     *
+     * Degradation: a failed primary read surfaces an error and keeps any
+     * previous snapshot; a failed presence probe degrades every row's
+     * credential state to unknown instead of failing the whole sheet.
+     * Also (re)builds the ticket #16 edit drafts from the same reads;
+     * this loader itself performs no mutate/credentials.set/unset/discover
+     * calls — those live in the ticket #16 section below.
+     */
+    fun loadModelSettings() {
+        val c = clientProvider() ?: return
+        if (_section.value.modelSettingsLoading) return
+        _section.update { it.copy(modelSettingsLoading = true, modelSettingsError = null) }
+        scope.launch {
+            try {
+                val (providers, settings) = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val providersDeferred = async { c.llmProviders() }
+                        val settingsDeferred = async { c.settingsDescribe() }
+                        providersDeferred.await() to settingsDeferred.await()
+                    }
+                }
+                val refs = com.dshandroid.app.data.modelSettingsRefs(providers, settings)
+                val credentialsPresent: Map<String, Boolean>? = try {
+                    if (refs.isEmpty()) emptyMap()
+                    else withContext(Dispatchers.IO) { c.credentialsDescribe(refs) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // presence unknown; rows still render (per-row degrade)
+                }
+                val snapshot = com.dshandroid.app.data.buildModelSettingsSnapshot(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                val editDrafts = com.dshandroid.app.data.buildProviderEditDrafts(
+                    providers = providers,
+                    settings = settings,
+                    credentialsPresent = credentialsPresent,
+                )
+                _section.update {
+                    it.copy(
+                        modelSettings = snapshot,
+                        modelSettingsLoading = false,
+                        modelEditDrafts = editDrafts,
+                    )
+                }
+            } catch (e: CancellationException) {
+                _section.update { it.copy(modelSettingsLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                _section.update {
+                    it.copy(
+                        modelSettingsLoading = false,
+                        modelSettingsError = e.message ?: "Model settings unavailable",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Discovers models for [draft] via llm.discoverModels (ticket #16).
+     * [baseURL]/[api] are the editor's current field values. The unsaved
+     * key draft is deliberately never forwarded: discovery runs with the
+     * host's stored credentials and host errors surface as-is. Results land
+     * in [SupportSection.discoveredModels] for explicit user selection in the
+     * sheet — nothing is added automatically.
+     */
+    fun discoverProviderModels(
+        draft: com.dshandroid.app.data.ProviderEditDraft,
+        baseURL: String,
+        api: String,
+    ) {
+        val c = clientProvider() ?: return
+        if (_section.value.modelSettingsDiscovering) return
+        _section.update {
+            it.copy(
+                modelSettingsDiscovering = true,
+                modelSettingsDiscoverError = null,
+                discoveredModelsFor = draft.provider,
+                discoveredModels = emptyList(),
+            )
+        }
+        scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    c.discoverModels(
+                        settingsNs = draft.settingsNs,
+                        provider = draft.provider,
+                        baseURL = baseURL,
+                        api = api,
+                    )
+                }
+                _section.update {
+                    if (found.isEmpty()) {
+                        it.copy(
+                            modelSettingsDiscovering = false,
+                            modelSettingsDiscoverError = "No models were returned by this provider.",
+                            discoveredModels = emptyList(),
+                        )
+                    } else {
+                        it.copy(modelSettingsDiscovering = false, discoveredModels = found)
+                    }
+                }
+            } catch (e: CancellationException) {
+                _section.update { it.copy(modelSettingsDiscovering = false) }
+                throw e
+            } catch (e: Exception) {
+                _section.update {
+                    it.copy(
+                        modelSettingsDiscovering = false,
+                        modelSettingsDiscoverError = e.message ?: "Model discovery failed",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Drops discovery results (editor closed or candidates consumed). */
+    fun clearDiscoveredModels() {
+        _section.update {
+            it.copy(
+                discoveredModels = emptyList(),
+                discoveredModelsFor = null,
+                modelSettingsDiscoverError = null,
+            )
+        }
+    }
+
+    /** Clears save feedback (called when opening/closing the editor). */
+    fun clearModelEditFeedback() {
+        _section.update { it.copy(modelSettingsEditError = null, modelSettingsEditNotice = null) }
+    }
+
+    /**
+     * Saves one provider edit (ticket #16, web saveModelEditor parity):
+     * settings.mutate with changed-fields-only ops + the describe revision
+     * first, then credentials.set/unset when a key action is pending.
+     * [keyDraft] is the masked editor field's transient value — it is
+     * forwarded to credentials.set in this call only and is never put in
+     * UI state, logged, or written to any store. Revision conflicts and
+     * other host failures surface as [SupportSection.modelSettingsEditError]
+     * (hard error, no retry, no blind overwrite); the snapshot is then
+     * reloaded so a fresh revision/draft is in place for the next attempt.
+     * The sheet's per-save confirmation is the caller's gate — this
+     * function validates again regardless.
+     */
+    fun saveProviderEdit(
+        draft: com.dshandroid.app.data.ProviderEditDraft,
+        keyDraft: String?,
+        clearKey: Boolean,
+    ) {
+        val c = clientProvider() ?: return
+        if (_section.value.modelSettingsSaving) return
+        val pendingKey = keyDraft?.trim().orEmpty()
+        val pendingKeyPresent = pendingKey.isNotEmpty()
+        val validationError =
+            if (_section.value.modelSettings?.writable != true) {
+                "Read-only on this host."
+            } else {
+                com.dshandroid.app.data.providerEditValidationError(draft, pendingKeyPresent)
+            }
+        if (validationError != null) {
+            _section.update { it.copy(modelSettingsEditError = validationError) }
+            return
+        }
+        val ops = com.dshandroid.app.data.buildProviderSettingsOps(draft, pendingKeyPresent)
+        val doSetKey = pendingKeyPresent
+        val doUnsetKey = !doSetKey && clearKey &&
+            draft.keyConfigured == true && !draft.keyRef.isNullOrBlank()
+        if (ops.isEmpty() && !doSetKey && !doUnsetKey) {
+            _section.update { it.copy(modelSettingsEditError = "Nothing to save.") }
+            return
+        }
+        if (ops.isNotEmpty() && draft.revision == null) {
+            _section.update {
+                it.copy(modelSettingsEditError = "Settings revision unavailable — refresh before saving.")
+            }
+            return
+        }
+        _section.update {
+            it.copy(modelSettingsSaving = true, modelSettingsEditError = null, modelSettingsEditNotice = null)
+        }
+        scope.launch {
+            // Phased save: settings.mutate commits first; the credential
+            // write runs only after that phase succeeded. A key failure
+            // after a committed mutate is a PARTIAL success (the settings
+            // change is live) and is reported distinctly — never as a total
+            // failure inviting a blind retry.
+            var settingsError: String? = null
+            if (ops.isNotEmpty()) {
+                try {
+                    withContext(Dispatchers.IO) { c.settingsMutate(draft.settingsNs, ops, draft.revision) }
+                } catch (e: CancellationException) {
+                    _section.update { it.copy(modelSettingsSaving = false) }
+                    throw e
+                } catch (e: Exception) {
+                    settingsError = e.message ?: "Save failed"
+                }
+            }
+            var keyError: String? = null
+            if (settingsError == null && (doSetKey || doUnsetKey)) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        if (doSetKey) {
+                            c.credentialsSet(draft.keyRef.orEmpty(), pendingKey)
+                        } else {
+                            c.credentialsUnset(draft.keyRef.orEmpty())
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    _section.update { it.copy(modelSettingsSaving = false) }
+                    throw e
+                } catch (e: Exception) {
+                    keyError = e.message ?: "Key could not be saved"
+                }
+            }
+            val outcome = com.dshandroid.app.data.modelSettingsSaveOutcome(
+                hasSettingsOps = ops.isNotEmpty(),
+                settingsError = settingsError,
+                hasKeyAction = doSetKey || doUnsetKey,
+                keyError = keyError,
+            )
+            val message = com.dshandroid.app.data.modelSettingsSaveMessage(outcome, settingsError, keyError)
+            _section.update { state ->
+                when (outcome) {
+                    com.dshandroid.app.data.ModelSettingsSaveOutcome.SUCCESS -> state.copy(
+                        modelSettingsSaving = false,
+                        modelSettingsEditNotice = message,
+                        discoveredModels = emptyList(),
+                        discoveredModelsFor = null,
+                        modelSettingsDiscoverError = null,
+                    )
+                    // Partial success stays in the editor as a distinct
+                    // report (settings are live; only the key failed), and
+                    // total failures keep the host error as-is. Either way
+                    // the snapshot reloads below so revision/drafts resync
+                    // behind the still-open editor; a retry with the stale
+                    // revision fails as a hard error, never an overwrite.
+                    else -> state.copy(
+                        modelSettingsSaving = false,
+                        modelSettingsEditError = message,
+                    )
+                }
+            }
+            loadModelSettings()
+        }
+    }
+
 }

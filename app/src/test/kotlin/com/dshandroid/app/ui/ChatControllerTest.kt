@@ -146,7 +146,11 @@ class ChatControllerTest {
         fake.handlers["listSkills/1"] = { emptyList<Any>() }
 
         controller.openSession("s1")
-        awaitCondition { !controller.state.value.loadingHistory }
+        // Await the merged page itself (loadingHistory alone can flip via the cache path).
+        awaitCondition {
+            val s = controller.state.value
+            s.events.map { it.seq } == listOf(1L, 3L) && s.hasMoreHistory && !s.loadingHistory
+        }
         val opened = controller.state.value
         assertEquals("s1", opened.currentSessionId)
         assertEquals("Seeded s1", opened.currentTitle)
@@ -286,7 +290,10 @@ class ChatControllerTest {
         }
 
         controller.openSession("s1")
-        awaitCondition { !controller.state.value.loadingHistory }
+        awaitCondition {
+            val s = controller.state.value
+            s.currentSessionId == "s1" && !s.loadingHistory
+        }
 
         controller.setPermissionPreset("s1", "plan")
         awaitCondition { controller.state.value.permissionFeedback?.startsWith("Requested plan") == true }

@@ -23,6 +23,8 @@ import com.dshandroid.app.ui.chat.parseModelsPayload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +108,12 @@ data class ChatSection(
     val inboxError: String? = null,
     val opRows: List<com.dshandroid.app.ui.chat.OpRow> = emptyList(),
     val checkingOpId: String? = null,
+    // Step S4b: composer @-resolution state (ticket 13).
+    val atRefEntries: List<com.dshandroid.app.data.FsEntryData> = emptyList(),
+    val atRefsSessionId: String? = null,
+    val atMentionSuggestions: List<com.dshandroid.app.data.AtMentionSuggestion> = emptyList(),
+    val atMentionQuery: String? = null,
+    val atMentionSessionId: String? = null,
 )
 
 /** Rest-side session facts the chat transport seeds from (title/cwd/projections still live in the facade's sessions list until S4b). */
@@ -180,6 +188,11 @@ internal fun AppUiState.withChatSection(s: ChatSection): AppUiState = copy(
     inboxError = s.inboxError,
     opRows = s.opRows,
     checkingOpId = s.checkingOpId,
+    atRefEntries = s.atRefEntries,
+    atRefsSessionId = s.atRefsSessionId,
+    atMentionSuggestions = s.atMentionSuggestions,
+    atMentionQuery = s.atMentionQuery,
+    atMentionSessionId = s.atMentionSessionId,
 )
 
 private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String =
@@ -226,6 +239,7 @@ class ChatController(
     }
 
     private var commandPollJob: Job? = null
+    private var atMentionJob: Job? = null
     private var pendingExportBytes: ByteArray? = null
     // Legacy assistant/chunk reasoning accumulation keyed by turn:step:index
     private val legacyReasoning = LinkedHashMap<String, ReasoningBlock>()
@@ -1143,6 +1157,97 @@ class ChatController(
     }
 
     fun clearTurnDiffActionFeedback() = _section.update { it.copy(turnDiffActionFeedback = null) }
+
+    // ---------- composer @ resolution (ticket 13, Step S4b) ----------
+
+    fun loadAtRefs(sessionId: String) {
+        if (_section.value.atRefsSessionId == sessionId) return
+        val c = clientProvider() ?: return
+        val cwd = sessionSeedProvider(sessionId)?.cwd
+        scope.launch {
+            runCatching { c.fsList(cwd) }
+                .onSuccess { res ->
+                    _section.update {
+                        it.copy(
+                            atRefEntries = res.entries.filter { e -> !e.isDir }.take(60),
+                            atRefsSessionId = sessionId,
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Host-failure-is-null wrapper: cancellation always propagates. */
+    private suspend fun <T> swallowToNullOnFailure(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Host-backed `@` suggestions for [query] (ticket 13): both host RPCs run
+     * in parallel (web allSettled parity), debounced 250ms and cancelled on
+     * query change; each failed source falls back independently (files ->
+     * the /fs/list listing of the session cwd, sessions -> dropped). Silent
+     * by design: host errors never surface in the composer, and a stale
+     * (superseded) result is dropped instead of overwriting the newer query.
+     */
+    fun loadAtMentions(sessionId: String, query: String) {
+        val c = clientProvider() ?: return
+        loadAtRefs(sessionId)
+        val st = _section.value
+        if (st.atMentionSessionId == sessionId && st.atMentionQuery == query) return
+        atMentionJob?.cancel()
+        _section.update { it.copy(atMentionSessionId = sessionId, atMentionQuery = query) }
+        atMentionJob = scope.launch {
+            try {
+                kotlinx.coroutines.delay(250)
+                val (hostFiles, hostSessions) = coroutineScope {
+                    val f = async { swallowToNullOnFailure { c.fileReferences(sessionId, query) } }
+                    val s = async { swallowToNullOnFailure { c.sessionCandidates(sessionId, query) } }
+                    f.await() to s.await()
+                }
+                var fsEntries = _section.value.atRefEntries
+                if (hostFiles == null && _section.value.atRefsSessionId != sessionId) {
+                    val cwd = sessionSeedProvider(sessionId)?.cwd
+                    val fetched = swallowToNullOnFailure { c.fsList(cwd) }
+                    if (fetched != null) {
+                        fsEntries = fetched.entries.filter { e -> !e.isDir }.take(60)
+                        _section.update { s ->
+                            if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                                s.copy(atRefEntries = fsEntries, atRefsSessionId = sessionId)
+                            } else s
+                        }
+                    }
+                }
+                val merged = com.dshandroid.app.data.mergeAtMentionSuggestions(
+                    hostFiles = hostFiles,
+                    hostSessions = hostSessions,
+                    fsEntries = fsEntries,
+                    query = query,
+                )
+                _section.update { s ->
+                    if (s.atMentionSessionId == sessionId && s.atMentionQuery == query) {
+                        s.copy(atMentionSuggestions = merged)
+                    } else s
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer query (or the @ token closed): the
+                // newer call owns the state now, nothing to apply.
+            }
+        }
+    }
+
+    /** Clears @ suggestions when the @ token closes (composer text moved on). */
+    fun clearAtMentions() {
+        atMentionJob?.cancel()
+        atMentionJob = null
+        _section.update {
+            it.copy(atMentionSuggestions = emptyList(), atMentionQuery = null, atMentionSessionId = null)
+        }
+    }
 
     // ---------- realtime frame ingestion (chat part) ----------
 
