@@ -1,5 +1,7 @@
 package com.dshandroid.app.ui
 
+import com.dshandroid.app.R
+
 import android.content.Context
 import com.dshandroid.app.data.GatewayApi
 import com.dshandroid.app.data.GatewayClient
@@ -88,6 +90,7 @@ internal fun AppUiState.withConnectionSection(s: ConnectionSection): AppUiState 
 class ConnectionController(
     private val scope: CoroutineScope,
     private val contextProvider: () -> Context,
+    private val localize: MessageLocalizer = MessageLocalizer { id, args -> contextProvider().getString(id, *args) },
     private val store: ConfigStore,
     private val profilesStore: ProfilesStore,
     private val relayStore: RelayStore,
@@ -164,9 +167,9 @@ class ConnectionController(
                 val probe = GatewayClient(cleanBase, token.trim(), store.clientId())
                 val health = probe.health()
                 if (!health.ok || health.service != "dsh-remote") {
-                    throw IllegalStateException("Not a DSH Remote gateway (service=${health.service}, status=${health.status})")
+                    throw IllegalStateException(localize(R.string.i18n_msg_not_gateway, health.service.orEmpty(), health.status.orEmpty()))
                 }
-                if (!probe.authProbe()) throw IllegalStateException("Token rejected by gateway (401)")
+                if (!probe.authProbe()) throw IllegalStateException(localize(R.string.i18n_msg_token_rejected))
                 store.save(cleanBase, token.trim())
                 val cfg = ConfigStore.Config(cleanBase, token.trim(), store.clientId())
                 withContext(Dispatchers.IO) {
@@ -289,7 +292,7 @@ class ConnectionController(
     fun setRelayConfig(profileId: String, relayCfg: com.dshandroid.app.data.lan.RelayConfig) {
         val error = com.dshandroid.app.data.lan.E2eeValidator.validate(relayCfg)
         if (error != null) {
-            _section.update { it.copy(profilesError = "E2EE config invalid: $error") }
+            _section.update { it.copy(profilesError = localize(R.string.i18n_msg_e2ee_invalid, error)) }
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -323,7 +326,7 @@ class ConnectionController(
             try {
                 val probeClient = GatewayClient(cleanBase, token.trim(), store.clientId())
                 val result = probeClient.probe()
-                if (!result.authOk) throw IllegalStateException("Gateway unreachable or token rejected")
+                if (!result.authOk) throw IllegalStateException(localize(R.string.i18n_msg_gateway_unreachable_token))
                 val profile = com.dshandroid.app.data.cache.GatewayProfile(
                     id = java.util.UUID.randomUUID().toString(),
                     name = name.trim().ifBlank { cleanBase },
@@ -332,7 +335,7 @@ class ConnectionController(
                 val updated = withContext(Dispatchers.IO) { profilesStore.upsert(profile) }
                 _section.update { it.copy(profiles = updated, profilesError = null) }
             } catch (e: Exception) {
-                _section.update { it.copy(profilesError = e.message ?: "Add failed") }
+                _section.update { it.copy(profilesError = e.message ?: localize(R.string.i18n_msg_add_failed)) }
             }
         }
     }
@@ -354,7 +357,7 @@ class ConnectionController(
                 val best = results.filter { it.second?.authOk == true }
                     .minByOrNull { it.second!!.latencyMs }
                 if (best == null) {
-                    _section.update { it.copy(profilesError = "No reachable gateway") }
+                    _section.update { it.copy(profilesError = localize(R.string.i18n_msg_no_reachable_gateway)) }
                 } else if (best.first != _section.value.activeProfileId) {
                     switchProfile(best.first)
                 }
@@ -458,7 +461,7 @@ class ConnectionController(
                     httpClient.newCall(request).execute().use { response ->
                         val body = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
-                            throw IllegalStateException("Update check failed: HTTP ${response.code}")
+                            throw IllegalStateException(localize(R.string.i18n_msg_update_http_failed, response.code))
                         }
                         val element = runCatching {
                             kotlinx.serialization.json.Json.parseToJsonElement(body)
@@ -470,12 +473,12 @@ class ConnectionController(
                     it.copy(
                         appUpdateChecking = false,
                         appUpdate = info,
-                        appUpdateError = if (info == null) "Could not read the latest release." else null,
+                        appUpdateError = if (info == null) localize(R.string.i18n_msg_could_not_read_release) else null,
                     )
                 }
             } catch (e: Exception) {
                 _section.update {
-                    it.copy(appUpdateChecking = false, appUpdateError = e.message ?: "Update check failed")
+                    it.copy(appUpdateChecking = false, appUpdateError = e.message ?: localize(R.string.i18n_msg_update_check_failed))
                 }
             }
         }

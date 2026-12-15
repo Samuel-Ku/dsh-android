@@ -1,5 +1,6 @@
 package com.dshandroid.app.ui
 
+import com.dshandroid.app.R
 import com.dshandroid.app.data.ChatEvent
 import com.dshandroid.app.data.CommandOperation
 import com.dshandroid.app.data.CommandSubmitResult
@@ -84,6 +85,17 @@ class ChatControllerTest {
     private lateinit var fake: FakeGatewayApi
     private lateinit var controller: ChatController
 
+    // EN templates for the asserted controller messages (test-local resolver).
+    private val enTemplates = mapOf(
+        R.string.i18n_msg_queue_accepted to "Host accepted the queue change.",
+        R.string.i18n_msg_permission_requested to "Requested %1\$s — watching for the host outcome.",
+        R.string.i18n_msg_ai_summary_only_denials to "AI summary is only available for auto-review denials.",
+    )
+    private val fakeLocalize = MessageLocalizer { id, args ->
+        val template = enTemplates[id] ?: "res:$id"
+        if (args.isEmpty()) template else String.format(template, *args)
+    }
+
     @Before
     fun setUp() {
         val dir: File = Files.createTempDirectory("chat-controller-test").toFile()
@@ -94,6 +106,7 @@ class ChatControllerTest {
             clientProvider = { fake.api },
             scope = scope,
             contextProvider = { throw AssertionError("no Android context in unit tests") },
+            localize = fakeLocalize,
             cache = SessionCache(dir),
             presetsLoader = { emptyList() },
             presetsSaver = { listOf(it) },

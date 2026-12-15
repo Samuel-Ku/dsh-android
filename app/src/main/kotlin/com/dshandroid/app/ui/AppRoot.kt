@@ -1,5 +1,8 @@
 package com.dshandroid.app.ui
 
+import androidx.compose.ui.res.stringResource
+import com.dshandroid.app.R
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -104,7 +107,7 @@ private fun ConnectScreen(state: AppUiState, vm: AppViewModel, onConnect: (Strin
                     Text(pages[page].first, fontWeight = FontWeight.Bold)
                     Text(pages[page].second, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        TextButton(onClick = { vm.markOnboardingSeen() }) { Text("Skip") }
+                        TextButton(onClick = { vm.markOnboardingSeen() }) { Text(stringResource(R.string.i18n_skip)) }
                         Text(if (page == pages.lastIndex) "${page + 1}/3" else "${page + 1}/3")
                         TextButton(onClick = {
                             if (page == pages.lastIndex) vm.markOnboardingSeen() else page++
@@ -147,12 +150,12 @@ private fun ConnectScreen(state: AppUiState, vm: AppViewModel, onConnect: (Strin
     if (hostsOpen) {
         AlertDialog(
             onDismissRequest = { hostsOpen = false },
-            title = { Text("DSH Remote hosts on Wi-Fi") },
+            title = { Text(stringResource(R.string.i18n_dsh_remote_hosts_on_wi_fi)) },
             text = {
                 Column {
                     state.lanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (state.lanDiscovering) Text("Searching for 6 seconds…")
-                    if (!state.lanDiscovering && state.lanHosts.isEmpty()) Text("No hosts found. Is the gateway running on this Wi-Fi?")
+                    if (state.lanDiscovering) Text(stringResource(R.string.i18n_searching_for_6_seconds))
+                    if (!state.lanDiscovering && state.lanHosts.isEmpty()) Text(stringResource(R.string.i18n_no_hosts_found_is_the_gateway_running_on_this_wi_fi))
                     state.lanHosts.forEach { host ->
                         TextButton(onClick = { hostsOpen = false; pairingHost = host }) {
                             Text("${host.name} — ${host.server}")
@@ -160,29 +163,29 @@ private fun ConnectScreen(state: AppUiState, vm: AppViewModel, onConnect: (Strin
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { hostsOpen = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { hostsOpen = false }) { Text(stringResource(R.string.common_close)) } },
         )
     }
     pairingHost?.let { host ->
         var code by remember(host.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { pairingHost = null },
-            title = { Text("Pair with ${host.name}") },
+            title = { Text(stringResource(R.string.i18n_pair_with_arg, host.name)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter the 20-character pairing code shown by the host.")
-                    OutlinedTextField(code, { code = it }, label = { Text("Pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.i18n_enter_the_20_character_pairing_code_shown_by_the_host))
+                    OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.i18n_pairing_code)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     state.lanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (state.lanPairing) Text("Pairing…")
+                    if (state.lanPairing) Text(stringResource(R.string.i18n_pairing))
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = { vm.pairLan(host, code); pairingHost = null },
                     enabled = code.replace(Regex("[\\s-]"), "").length == 20 && !state.lanPairing,
-                ) { Text("Pair") }
+                ) { Text(stringResource(R.string.i18n_pair)) }
             },
-            dismissButton = { TextButton(onClick = { pairingHost = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pairingHost = null }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
 }
@@ -287,17 +290,17 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     onClick = { closeDrawerThen { attentionOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Refresh sessions") },
+                    label = { Text(stringResource(R.string.i18n_refresh_sessions)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.refreshSessions() } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Hosts overview") },
+                    label = { Text(stringResource(R.string.i18n_hosts_overview)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadHostsOverview(); hostsOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Workbench") },
+                    label = { Text(stringResource(R.string.i18n_workbench)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true } },
                 )
@@ -307,7 +310,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     onClick = { closeDrawerThen { vm.loadWorkspaceMgmt(); workspaceMgmtOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Task board & teams") },
+                    label = { Text(stringResource(R.string.i18n_task_board_teams)) },
                     selected = false,
                     onClick = {
                         closeDrawerThen {
@@ -320,43 +323,43 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 )
                 HorizontalDivider()
                 NavigationDrawerItem(
-                    label = { Text("AI troubleshooter") },
+                    label = { Text(stringResource(R.string.i18n_ai_troubleshooter)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadDoctorTarget(); doctorOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Send feedback") },
+                    label = { Text(stringResource(R.string.i18n_send_feedback)) },
                     selected = false,
                     onClick = { closeDrawerThen { feedbackOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Check for updates") },
+                    label = { Text(stringResource(R.string.i18n_check_for_updates)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.checkAppUpdate(); updateOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Plugins preflight") },
+                    label = { Text(stringResource(R.string.i18n_plugins_preflight)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadPlugins(); preflightOpen = true } },
                 )
                 HorizontalDivider()
                 NavigationDrawerItem(
-                    label = { Text("Diagnostics") },
+                    label = { Text(stringResource(R.string.sheet_diagnostics)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.refreshDiagnostics(); diagOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Gateways") },
+                    label = { Text(stringResource(R.string.sheet_gateways)) },
                     selected = false,
                     onClick = { closeDrawerThen { profilesOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Announcements") },
+                    label = { Text(stringResource(R.string.sheet_announcements)) },
                     selected = false,
                     onClick = { closeDrawerThen { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true } },
                 )
                 NavigationDrawerItem(
-                    label = { Text("Settings") },
+                    label = { Text(stringResource(R.string.models_settings_label)) },
                     selected = false,
                     onClick = { closeDrawerThen { disconnectConfirm = true } },
                 )
@@ -445,12 +448,12 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
             }
             if (query.trim().length >= 3) {
                 when {
-                    state.hostSearchLoading -> Text("Searching host…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
-                    state.hostSearchUnsupported -> Text("Host full-text search unavailable — showing local matches only.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+                    state.hostSearchLoading -> Text(stringResource(R.string.i18n_searching_host), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+                    state.hostSearchUnsupported -> Text(stringResource(R.string.i18n_host_full_text_search_unavailable_showing_local_matches), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
                     state.hostSearchError != null -> Text(state.hostSearchError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
                     state.hostHits.isNotEmpty() -> {
                         Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text("Host matches", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.i18n_host_matches), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             state.hostHits.take(10).forEach { hit ->
                                 val title = state.sessions.firstOrNull { it.sessionId == hit.sessionId }?.title
                                     ?: "Session …${hit.sessionId.takeLast(8)}"
@@ -522,7 +525,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                                         Text("● ${row.pendingCount}", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                                     }
                                     row.workspaceId?.let { wsId ->
-                                        TextButton(onClick = { vm.createSession(wsId) }) { Text("+ New") }
+                                        TextButton(onClick = { vm.createSession(wsId) }) { Text(stringResource(R.string.i18n_new)) }
                                     }
                                 }
                             }
@@ -537,7 +540,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                                                 Text("● $count", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                                             }
                                             if (session.sessionId in state.archivedIds) {
-                                                TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text("Unarchive") }
+                                                TextButton(onClick = { vm.unarchiveSession(session.sessionId) }) { Text(stringResource(R.string.i18n_unarchive)) }
                                             } else {
                                                 TextButton(onClick = { vm.togglePin(session.sessionId) }) {
                                                     Text(if (session.sessionId in state.pinnedIds) "📌" else "📍")
@@ -602,19 +605,19 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     TextButton(onClick = { vm.loadAnnouncements(); vm.markAnnouncementsSeen(); annOpen = true }) {
                         Text(if (unseen > 0) "Announcements ($unseen new)" else "Announcements")
                     }
-                    TextButton(onClick = { disconnectConfirm = false; vm.loadHostsOverview(); hostsOpen = true }) { Text("Hosts overview") }
-                    TextButton(onClick = { disconnectConfirm = false; vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true }) { Text("Workbench") }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadHostsOverview(); hostsOpen = true }) { Text(stringResource(R.string.i18n_hosts_overview)) }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadWorkbench(); vm.refreshWorkspaces(); workbenchOpen = true }) { Text(stringResource(R.string.i18n_workbench)) }
                     TextButton(onClick = {
                         disconnectConfirm = false
                         val wsId = boardsWorkspaceId ?: state.workspaces.firstOrNull()?.workspaceId
                         boardsWorkspaceId = wsId
                         if (wsId != null) vm.loadBoards(wsId)
                         boardsOpen = true
-                    }) { Text("Task board & teams") }
-                    TextButton(onClick = { disconnectConfirm = false; vm.loadDoctorTarget(); doctorOpen = true }) { Text("AI troubleshooter") }
-                    TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text("Send feedback") }
-                    TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text("Check for updates") }
-                    TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text("Plugins preflight") }
+                    }) { Text(stringResource(R.string.i18n_task_board_teams)) }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadDoctorTarget(); doctorOpen = true }) { Text(stringResource(R.string.i18n_ai_troubleshooter)) }
+                    TextButton(onClick = { disconnectConfirm = false; feedbackOpen = true }) { Text(stringResource(R.string.i18n_send_feedback)) }
+                    TextButton(onClick = { disconnectConfirm = false; vm.checkAppUpdate(); updateOpen = true }) { Text(stringResource(R.string.i18n_check_for_updates)) }
+                    TextButton(onClick = { disconnectConfirm = false; vm.loadPlugins(); preflightOpen = true }) { Text(stringResource(R.string.i18n_plugins_preflight)) }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadPluginMarket(); marketOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.sheet_plugin_market)) }
                     TextButton(onClick = { disconnectConfirm = false; vm.loadModelSettings(); modelSettingsOpen = true }) { Text(androidx.compose.ui.res.stringResource(com.dshandroid.app.R.string.models_providers_btn)) }
                     Text(
@@ -731,21 +734,21 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         var deviceId by remember(profile.id) { mutableStateOf(existing?.deviceId ?: "") }
         AlertDialog(
             onDismissRequest = { relayProfile = null },
-            title = { Text("E2EE relay — ${profile.name}") },
+            title = { Text(stringResource(R.string.i18n_e2ee_relay_arg, profile.name)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste the pairing values issued by the relay for ${profile.name}. Traffic goes through one persistent pinned-TLS channel; the profile address becomes ${com.dshandroid.app.data.lan.E2eeValidator.NAME}.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(relayUrl, { relayUrl = it }, label = { Text("Relay URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(routeToken, { routeToken = it }, label = { Text("Route token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(deviceSecret, { deviceSecret = it }, label = { Text("Device secret (pairing v2, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(deviceId, { deviceId = it }, label = { Text("Device ID (pairing v2, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.i18n_paste_the_pairing_values_issued_by_the_relay_for_arg_tra, profile.name, com.dshandroid.app.data.lan.E2eeValidator.NAME), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(relayUrl, { relayUrl = it }, label = { Text(stringResource(R.string.i18n_relay_url)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(routeToken, { routeToken = it }, label = { Text(stringResource(R.string.i18n_route_token)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(deviceSecret, { deviceSecret = it }, label = { Text(stringResource(R.string.i18n_device_secret_pairing_v2_optional)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(deviceId, { deviceId = it }, label = { Text(stringResource(R.string.i18n_device_id_pairing_v2_optional)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Encrypted (TLS 1.3 pin)", modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.i18n_encrypted_tls_1_3_pin), modifier = Modifier.weight(1f))
                         Switch(checked = encrypted, onCheckedChange = { encrypted = it })
                     }
                     if (encrypted) {
-                        OutlinedTextField(certB64, { certB64 = it }, label = { Text("Gateway certificate (Base64 DER)") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
-                        OutlinedTextField(fingerprint, { fingerprint = it }, label = { Text("Certificate SHA-256 fingerprint (hex)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(certB64, { certB64 = it }, label = { Text(stringResource(R.string.i18n_gateway_certificate_base64_der)) }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+                        OutlinedTextField(fingerprint, { fingerprint = it }, label = { Text(stringResource(R.string.i18n_certificate_sha_256_fingerprint_hex)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     state.profilesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -762,9 +765,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         ),
                     )
                     relayProfile = null
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.models_save_btn)) }
             },
-            dismissButton = { TextButton(onClick = { relayProfile = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { relayProfile = null }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     if (annOpen) {
@@ -790,12 +793,12 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         var pToken by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { addProfileOpen = false },
-            title = { Text("Add gateway") },
+            title = { Text(stringResource(R.string.i18n_add_gateway)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(pName, { pName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(pBase, { pBase = it }, label = { Text("Gateway URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(pToken, { pToken = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pName, { pName = it }, label = { Text(stringResource(R.string.models_name_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pBase, { pBase = it }, label = { Text(stringResource(R.string.connect_url_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pToken, { pToken = it }, label = { Text(stringResource(R.string.connect_token_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     state.profilesError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
@@ -803,9 +806,9 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                 TextButton(
                     onClick = { vm.addProfile(pName, pBase, pToken); addProfileOpen = false },
                     enabled = pBase.isNotBlank() && pToken.isNotBlank(),
-                ) { Text("Probe & add") }
+                ) { Text(stringResource(R.string.i18n_probe_add)) }
             },
-            dismissButton = { TextButton(onClick = { addProfileOpen = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { addProfileOpen = false }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
     // ---------- backlog B3-B25 sheets ----------
@@ -1021,13 +1024,13 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
         var selectedPreset by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { createOpen = false },
-            title = { Text("New session") },
+            title = { Text(stringResource(R.string.i18n_new_session_2)) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 ) {
                     if (state.workspaces.isEmpty()) {
-                        Text("Your default workspace will be used.")
+                        Text(stringResource(R.string.i18n_your_default_workspace_will_be_used))
                     } else {
                         state.workspaces.forEach { ws ->
                             TextButton(onClick = { createOpen = false; vm.createSession(ws.workspaceId, selectedPreset) }) {
@@ -1036,7 +1039,7 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                         }
                     }
                     if (state.agentPresets.isNotEmpty()) {
-                        Text("Conversation type", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                        Text(stringResource(R.string.i18n_conversation_type), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
                         TextButton(onClick = { selectedPreset = null }) {
                             Text(if (selectedPreset == null) "● Host default" else "Host default")
                         }
@@ -1056,21 +1059,21 @@ private fun SessionsScreen(state: AppUiState, vm: AppViewModel) {
                     var newPath by remember { mutableStateOf("") }
                     OutlinedTextField(
                         value = newPath, onValueChange = { newPath = it },
-                        label = { Text("New workspace path on host") },
+                        label = { Text(stringResource(R.string.i18n_new_workspace_path_on_host)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                     TextButton(
                         onClick = { createOpen = false; vm.createWorkspaceAndSession(newPath, selectedPreset) },
                         enabled = newPath.isNotBlank(),
-                    ) { Text("Create workspace & session") }
+                    ) { Text(stringResource(R.string.i18n_create_workspace_session)) }
                 }
             },
             confirmButton = {
-                if (state.workspaces.isEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text("Create") }
-                else TextButton(onClick = { createOpen = false }) { Text("Cancel") }
+                if (state.workspaces.isEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text(stringResource(R.string.i18n_create)) }
+                else TextButton(onClick = { createOpen = false }) { Text(stringResource(R.string.common_cancel)) }
             },
-            dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text("Default workspace") } },
+            dismissButton = { if (state.workspaces.isNotEmpty()) TextButton(onClick = { createOpen = false; vm.createSession(null, selectedPreset) }) { Text(stringResource(R.string.i18n_default_workspace)) } },
         )
     }
 }

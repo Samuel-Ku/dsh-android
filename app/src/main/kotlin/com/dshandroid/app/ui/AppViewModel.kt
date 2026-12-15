@@ -389,6 +389,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         cache = cache,
         cacheDir = cacheDir,
+        contextProvider = { app },
         store = store,
         opsExecutorProvider = { opsExecutor },
         appVersionProvider = { appVersionName() },
@@ -717,7 +718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = sessions.state.value
         fun titleOf(sessionId: String): String =
             s.sessions.firstOrNull { it.sessionId == sessionId }?.title?.takeIf { it.isNotBlank() }
-                ?: "Session …${sessionId.takeLast(8)}"
+                ?: getApplication<Application>().getString(com.dshandroid.app.R.string.i18n_msg_session_short, sessionId.takeLast(8))
         return com.dshandroid.app.data.buildAttentionInbox(
             approvals = chat.state.value.pendingApprovals.values.map { frame ->
                 com.dshandroid.app.data.AttentionEntry(
@@ -741,7 +742,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 com.dshandroid.app.data.AttentionEntry(
                     kind = com.dshandroid.app.data.AttentionKind.RUNNING,
                     sessionId = session.sessionId,
-                    title = session.title.takeIf { it.isNotBlank() } ?: "Untitled session",
+                    title = session.title.takeIf { it.isNotBlank() } ?: getApplication<Application>().getString(com.dshandroid.app.R.string.common_untitled_session),
                 )
             },
         )
