@@ -1,5 +1,7 @@
 package com.dshandroid.app.ui
 
+import com.dshandroid.app.R
+
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
@@ -210,6 +212,7 @@ class ChatController(
     private val clientProvider: () -> GatewayApi?,
     private val scope: CoroutineScope,
     private val contextProvider: () -> Context,
+    private val localize: MessageLocalizer = MessageLocalizer { id, args -> contextProvider().getString(id, *args) },
     private val cache: SessionCache,
     // PresetsStore is Context-bound (SharedPreferences); provider lambdas keep
     // the controller unit-testable without an Android runtime.
@@ -252,7 +255,7 @@ class ChatController(
                 .onSuccess { raw ->
                     _section.update { s -> s.copy(modelsJson = raw, parsedModels = parseModelsPayload(raw), modelsLoading = false) }
                 }
-                .onFailure { e -> _section.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Models unavailable") } }
+                .onFailure { e -> _section.update { it.copy(modelsLoading = false, modelsError = e.message ?: localize(R.string.i18n_msg_models_unavailable)) } }
         }
     }
 
@@ -270,7 +273,7 @@ class ChatController(
                 c.selectModel(sessionId, selection)
                 loadModels(sessionId)
             } catch (e: Exception) {
-                _section.update { it.copy(modelsLoading = false, modelsError = e.message ?: "Switch failed") }
+                _section.update { it.copy(modelsLoading = false, modelsError = e.message ?: localize(R.string.i18n_msg_switch_failed)) }
             }
         }
     }
@@ -331,7 +334,7 @@ class ChatController(
                         )
                     }
                 }
-                .onFailure { e -> _section.update { it.copy(browserLoading = false, browserError = e.message ?: "List failed") } }
+                .onFailure { e -> _section.update { it.copy(browserLoading = false, browserError = e.message ?: localize(R.string.i18n_msg_list_failed)) } }
         }
     }
 
@@ -459,7 +462,7 @@ class ChatController(
                 ContentBlock.File(receiptId = receipt)
             }
         } catch (e: Exception) {
-            _section.update { it.copy(chatError = "Attachment failed: ${e.message}") }
+            _section.update { it.copy(chatError = localize(R.string.i18n_msg_attachment_failed, e.message.orEmpty())) }
             null
         }
     }
@@ -541,7 +544,7 @@ class ChatController(
             } catch (e: com.dshandroid.app.data.OperationsPendingException) {
                 onRefreshPendingOps()
                 _section.update {
-                    it.copy(chatError = "Result unconfirmed — this prompt may already have been sent. Check Pending operations before resending. Operation: ${e.operationId}")
+                    it.copy(chatError = localize(R.string.i18n_msg_result_unconfirmed, e.operationId))
                 }
             } catch (e: Exception) {
                 // Never auto-retry a prompt blindly: it may already have been delivered.
@@ -565,10 +568,10 @@ class ChatController(
                     }
                     reloadOutbox()
                     _section.update {
-                        it.copy(chatError = if (queued) "No connection — prompt saved to outbox; it will send on reconnect." else (e.message ?: "send failed"))
+                        it.copy(chatError = if (queued) localize(R.string.i18n_msg_no_connection_outbox) else (e.message ?: localize(R.string.i18n_msg_send_failed)))
                     }
                 } else {
-                    _section.update { it.copy(chatError = e.message ?: "send failed") }
+                    _section.update { it.copy(chatError = e.message ?: localize(R.string.i18n_msg_send_failed)) }
                 }
             } finally {
                 _section.update { it.copy(sending = false) }
@@ -647,7 +650,7 @@ class ChatController(
                     _section.update { it.copy(exportLoading = false, exportReady = true) }
                 }
                 .onFailure { e ->
-                    _section.update { it.copy(exportLoading = false, exportError = e.message ?: "Export failed") }
+                    _section.update { it.copy(exportLoading = false, exportError = e.message ?: localize(R.string.i18n_msg_export_failed)) }
                 }
         }
     }
@@ -673,7 +676,7 @@ class ChatController(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { c.fsMkdir(parent, name.trim()) } }
                 .onSuccess { loadBrowser(parent) }
-                .onFailure { e -> _section.update { it.copy(browserError = e.message ?: "Create folder failed") } }
+                .onFailure { e -> _section.update { it.copy(browserError = e.message ?: localize(R.string.i18n_msg_create_folder_failed)) } }
         }
     }
 
@@ -685,7 +688,7 @@ class ChatController(
             runCatching { withContext(Dispatchers.IO) { c.fsPreview(path) } }
                 .onSuccess { preview -> _section.update { it.copy(browserPreview = preview, browserPreviewLoading = false) } }
                 .onFailure { e ->
-                    _section.update { it.copy(browserPreviewLoading = false, browserPreviewError = e.message ?: "Preview unavailable") }
+                    _section.update { it.copy(browserPreviewLoading = false, browserPreviewError = e.message ?: localize(R.string.i18n_msg_preview_unavailable)) }
                 }
         }
     }
@@ -704,8 +707,8 @@ class ChatController(
                     val bytes = c.fsFile(path)
                     saveToDownloads(name, bytes)
                 }
-            }.onSuccess { _section.update { it.copy(downloadFeedback = "Saved to Downloads: $name") } }
-                .onFailure { e -> _section.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
+            }.onSuccess { _section.update { it.copy(downloadFeedback = localize(R.string.i18n_msg_saved_to_downloads, name)) } }
+                .onFailure { e -> _section.update { it.copy(downloadFeedback = e.message ?: localize(R.string.i18n_msg_download_failed)) } }
         }
     }
 
@@ -719,8 +722,8 @@ class ChatController(
                     val bytes = c.sessionFile(sessionId, attachmentId)
                     saveToDownloads(fileName, bytes)
                 }
-            }.onSuccess { _section.update { it.copy(downloadFeedback = "Saved to Downloads: $fileName") } }
-                .onFailure { e -> _section.update { it.copy(downloadFeedback = e.message ?: "Download failed") } }
+            }.onSuccess { _section.update { it.copy(downloadFeedback = localize(R.string.i18n_msg_saved_to_downloads, fileName)) } }
+                .onFailure { e -> _section.update { it.copy(downloadFeedback = e.message ?: localize(R.string.i18n_msg_download_failed)) } }
         }
     }
 
@@ -735,9 +738,9 @@ class ChatController(
                 put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
             }
             val uri = contextProvider().contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Downloads insert failed")
+                ?: throw IllegalStateException(localize(R.string.i18n_msg_downloads_insert_failed))
             contextProvider().contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                ?: throw IllegalStateException("Downloads open failed")
+                ?: throw IllegalStateException(localize(R.string.i18n_msg_downloads_open_failed))
         } else {
             @Suppress("DEPRECATION")
             val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
@@ -819,7 +822,7 @@ class ChatController(
         val c = clientProvider() ?: return
         val key = "$sessionId:$approvalId"
         if (!com.dshandroid.app.data.isAutoReviewDenial(reason)) {
-            _section.update { it.copy(approvalSummaryError = "AI summary is only available for auto-review denials.") }
+            _section.update { it.copy(approvalSummaryError = localize(R.string.i18n_msg_ai_summary_only_denials)) }
             return
         }
         _section.update { it.copy(approvalSummaryLoadingKey = key, approvalSummaryError = null) }
@@ -838,8 +841,7 @@ class ChatController(
                     _section.update {
                         it.copy(
                             approvalSummaryLoadingKey = null,
-                            approvalSummaryError = (e.message ?: "Summary unavailable") +
-                                " — it may have cost tokens; not retried automatically.",
+                            approvalSummaryError = localize(R.string.i18n_msg_cost_tokens_suffix, e.message ?: localize(R.string.i18n_msg_summary_unavailable)),
                         )
                     }
                 }
@@ -938,8 +940,7 @@ class ChatController(
                     _section.update {
                         it.copy(
                             permissionCatalog = null, permissionLoading = false,
-                            permissionError = (e.message ?: "Catalog unavailable") +
-                                " — showing sandbox-mode fallback.",
+                            permissionError = localize(R.string.i18n_msg_sandbox_fallback_suffix, e.message ?: localize(R.string.i18n_msg_catalog_unavailable)),
                         )
                     }
                 }
@@ -949,15 +950,15 @@ class ChatController(
     /** B4: applies a preset via the `/permission <value>` slash command (web parity). */
     fun setPermissionPreset(sessionId: String, value: String) {
         val c = clientProvider() ?: return
-        _section.update { it.copy(permissionFeedback = "Switching to $value…") }
+        _section.update { it.copy(permissionFeedback = localize(R.string.i18n_msg_switching_to, value)) }
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { c.sendCommand(sessionId, "/permission $value") } }
                 .onSuccess { submit ->
                     val op = submit.operation
                     if (submit.accepted && op != null) startCommandPoll(sessionId, "/permission $value", op)
-                    _section.update { it.copy(permissionFeedback = "Requested $value — watching for the host outcome.") }
+                    _section.update { it.copy(permissionFeedback = localize(R.string.i18n_msg_permission_requested, value)) }
                 }
-                .onFailure { e -> _section.update { it.copy(permissionFeedback = e.message ?: "Preset switch failed") } }
+                .onFailure { e -> _section.update { it.copy(permissionFeedback = e.message ?: localize(R.string.i18n_msg_preset_switch_failed)) } }
         }
     }
 
@@ -968,7 +969,7 @@ class ChatController(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }
                 .onSuccess { snap -> _section.update { it.copy(queueSnapshot = snap, queueLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(queueLoading = false, queueError = e.message ?: "Queue unavailable") } }
+                .onFailure { e -> _section.update { it.copy(queueLoading = false, queueError = e.message ?: localize(R.string.i18n_msg_queue_unavailable)) } }
         }
     }
 
@@ -985,11 +986,11 @@ class ChatController(
                 val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
                 val item = snap.items.firstOrNull { it.id == itemId }
                 if (item == null || !com.dshandroid.app.data.queueItemActionable(item)) {
-                    _section.update { it.copy(queueLoading = false, queueFeedback = "Item is no longer pending.") }
+                    _section.update { it.copy(queueLoading = false, queueFeedback = localize(R.string.i18n_msg_item_no_longer_pending)) }
                     return@launch
                 }
                 if (kind == "steer" && (item.placement != "queued" || !snap.running)) {
-                    _section.update { it.copy(queueLoading = false, queueFeedback = "This turn no longer accepts steering.") }
+                    _section.update { it.copy(queueLoading = false, queueFeedback = localize(R.string.i18n_msg_turn_no_steering)) }
                     return@launch
                 }
                 val action = com.dshandroid.app.data.queueActionObject(kind, newText)
@@ -998,13 +999,13 @@ class ChatController(
                 _section.update {
                     it.copy(
                         queueLoading = false,
-                        queueFeedback = if (accepted) "Host accepted the queue change." else "Host did not confirm the queue change.",
+                        queueFeedback = if (accepted) localize(R.string.i18n_msg_queue_accepted) else localize(R.string.i18n_msg_queue_not_confirmed),
                     )
                 }
                 val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
                 if (fresh != null) _section.update { it.copy(queueSnapshot = fresh) }
             } catch (e: Exception) {
-                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Queue update failed (not retried)") }
+                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: localize(R.string.i18n_msg_queue_update_failed)) }
             }
         }
     }
@@ -1017,7 +1018,7 @@ class ChatController(
             try {
                 val snap = withContext(Dispatchers.IO) { c.queueState(sessionId) }
                 if (!snap.running) {
-                    _section.update { it.copy(queueLoading = false, queueFeedback = "No turn is running to steer into.") }
+                    _section.update { it.copy(queueLoading = false, queueFeedback = localize(R.string.i18n_msg_no_turn_running_steer)) }
                     return@launch
                 }
                 var acceptedCount = 0
@@ -1030,12 +1031,12 @@ class ChatController(
                     if (ok) acceptedCount++
                 }
                 _section.update {
-                    it.copy(queueLoading = false, queueFeedback = "Host accepted $acceptedCount steered item(s).")
+                    it.copy(queueLoading = false, queueFeedback = localize(R.string.i18n_msg_steered_count, acceptedCount))
                 }
                 val fresh = runCatching { withContext(Dispatchers.IO) { c.queueState(sessionId) } }.getOrNull()
                 if (fresh != null) _section.update { it.copy(queueSnapshot = fresh) }
             } catch (e: Exception) {
-                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: "Steer failed (not retried)") }
+                _section.update { it.copy(queueLoading = false, queueFeedback = e.message ?: localize(R.string.i18n_msg_steer_failed)) }
             }
         }
     }
@@ -1057,7 +1058,7 @@ class ChatController(
                     )
                 }
             } catch (e: Exception) {
-                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Inbox unavailable") }
+                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: localize(R.string.i18n_msg_inbox_unavailable)) }
             }
         }
     }
@@ -1070,19 +1071,19 @@ class ChatController(
             try {
                 val accepted = withContext(Dispatchers.IO) { c.inboxAccept(key, row.id) }
                 val bytes = withContext(Dispatchers.IO) { c.inboxDownload(row.id, accepted.ticket) }
-                if (accepted.sizeBytes > 0 && bytes.size.toLong() != accepted.sizeBytes) throw IllegalStateException("Size mismatch")
+                if (accepted.sizeBytes > 0 && bytes.size.toLong() != accepted.sizeBytes) throw IllegalStateException(localize(R.string.i18n_msg_size_mismatch))
                 accepted.sha256?.let { expected ->
                     val actual = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
                         .joinToString("") { "%02x".format(it) }
-                    if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException("Checksum mismatch")
+                    if (!actual.equals(expected, ignoreCase = true)) throw IllegalStateException(localize(R.string.i18n_msg_checksum_mismatch))
                 }
                 withContext(Dispatchers.IO) { saveToDownloads(accepted.fileName, bytes) }
                 withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "downloaded") } }
-                _section.update { it.copy(inboxLoading = false, chatError = "Saved to Downloads: ${accepted.fileName}") }
+                _section.update { it.copy(inboxLoading = false, chatError = localize(R.string.i18n_msg_saved_to_downloads, accepted.fileName)) }
                 loadInbox()
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) { runCatching { c.inboxAck(key, row.id, "failed") } }
-                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: "Receive failed") }
+                _section.update { it.copy(inboxLoading = false, inboxError = e.message ?: localize(R.string.i18n_msg_receive_failed)) }
             }
         }
     }
@@ -1104,7 +1105,7 @@ class ChatController(
         scope.launch {
             runCatching { c.changesSummary(sessionId, seq) }
                 .onSuccess { tc -> _section.update { it.copy(turnChanges = tc, turnDiffLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Changes unavailable") } }
+                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: localize(R.string.i18n_msg_changes_unavailable)) } }
         }
     }
 
@@ -1114,7 +1115,7 @@ class ChatController(
         scope.launch {
             runCatching { c.changesDiff(sessionId, seq, index) }
                 .onSuccess { text -> _section.update { it.copy(turnDiffText = text, turnDiffLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: "Diff unavailable") } }
+                .onFailure { e -> _section.update { it.copy(turnDiffLoading = false, turnDiffError = e.message ?: localize(R.string.i18n_msg_diff_unavailable)) } }
         }
     }
 
@@ -1126,11 +1127,11 @@ class ChatController(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { c.forkSession(sessionId, atSeq) } }
                 .onSuccess {
-                    _section.update { it.copy(turnDiffActionFeedback = "Forked from seq $atSeq — see the new session in the list.") }
+                    _section.update { it.copy(turnDiffActionFeedback = localize(R.string.i18n_msg_forked_from_seq, atSeq)) }
                     onRefreshSessions()
                 }
                 .onFailure { e ->
-                    _section.update { it.copy(turnDiffActionFeedback = e.message ?: "Fork failed") }
+                    _section.update { it.copy(turnDiffActionFeedback = e.message ?: localize(R.string.i18n_msg_fork_failed)) }
                 }
         }
     }
@@ -1149,9 +1150,9 @@ class ChatController(
             runCatching {
                 withContext(Dispatchers.IO) { c.prompt(sessionId, listOf(ContentBlock.Text(text)), mode = "queue") }
             }.onSuccess {
-                _section.update { it.copy(turnDiffActionFeedback = "Asked the agent to revert that turn.") }
+                _section.update { it.copy(turnDiffActionFeedback = localize(R.string.i18n_msg_asked_agent_revert)) }
             }.onFailure { e ->
-                _section.update { it.copy(turnDiffActionFeedback = (e.message ?: "Revert-ask failed") + " — not retried automatically.") }
+                _section.update { it.copy(turnDiffActionFeedback = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_revert_ask_failed))) }
             }
         }
     }

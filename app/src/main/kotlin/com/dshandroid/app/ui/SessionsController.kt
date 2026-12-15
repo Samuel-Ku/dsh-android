@@ -1,5 +1,7 @@
 package com.dshandroid.app.ui
 
+import com.dshandroid.app.R
+
 import com.dshandroid.app.data.GatewayApi
 import com.dshandroid.app.data.contextTimelineDetailRev
 import com.dshandroid.app.data.OperationsExecutor
@@ -143,6 +145,8 @@ class SessionsController(
     private val scope: CoroutineScope,
     private val cache: SessionCache,
     private val cacheDir: java.io.File,
+    private val contextProvider: () -> android.content.Context,
+    private val localize: MessageLocalizer = MessageLocalizer { id, args -> contextProvider().getString(id, *args) },
     private val store: ConfigStore,
     private val opsExecutorProvider: () -> OperationsExecutor?,
     private val appVersionProvider: () -> String,
@@ -200,9 +204,9 @@ class SessionsController(
             } catch (e: Exception) {
                 val cached = withContext(Dispatchers.IO) { cache.loadSessions() }
                 if (cached.isNotEmpty()) {
-                    _section.update { it.copy(sessions = cached, sessionsLoading = false, sessionsError = (e.message ?: "list failed") + " (showing cached)") }
+                    _section.update { it.copy(sessions = cached, sessionsLoading = false, sessionsError = localize(R.string.i18n_msg_sessions_showing_cached, e.message ?: localize(R.string.i18n_msg_list_failed_lower))) }
                 } else {
-                    _section.update { it.copy(sessionsLoading = false, sessionsError = e.message ?: "list failed") }
+                    _section.update { it.copy(sessionsLoading = false, sessionsError = e.message ?: localize(R.string.i18n_msg_list_failed_lower)) }
                 }
             }
         }
@@ -334,7 +338,7 @@ class SessionsController(
         scope.launch {
             runCatching { c.skillsCenterList() }
                 .onSuccess { _section.update { s -> s.copy(skillItems = it, skillsLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(skillsLoading = false, skillsError = e.message ?: "Skills unavailable") } }
+                .onFailure { e -> _section.update { it.copy(skillsLoading = false, skillsError = e.message ?: localize(R.string.i18n_msg_skills_unavailable)) } }
         }
     }
 
@@ -344,7 +348,7 @@ class SessionsController(
         scope.launch {
             runCatching { c.skillsCenterRead(item.id) }
                 .onSuccess { _section.update { s -> s.copy(skillDetail = it, skillDetailLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(skillDetailLoading = false, skillDetailError = e.message ?: "Skill unreadable") } }
+                .onFailure { e -> _section.update { it.copy(skillDetailLoading = false, skillDetailError = e.message ?: localize(R.string.i18n_msg_skill_unreadable)) } }
         }
     }
 
@@ -357,7 +361,7 @@ class SessionsController(
         scope.launch {
             runCatching { c.scheduleList() }
                 .onSuccess { page -> _section.update { it.copy(scheduleTasks = page.items, schedulesLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(schedulesLoading = false, schedulesError = e.message ?: "Schedules unavailable") } }
+                .onFailure { e -> _section.update { it.copy(schedulesLoading = false, schedulesError = e.message ?: localize(R.string.i18n_msg_schedules_unavailable)) } }
         }
     }
 
@@ -385,7 +389,7 @@ class SessionsController(
                 } else {
                     val fresh = c.scheduleView(original.id)
                     if (fresh.updatedAt != original.updatedAt) {
-                        throw IllegalStateException("This automation was changed elsewhere — refresh and reopen the editor.")
+                        throw IllegalStateException(localize(R.string.i18n_msg_automation_changed_elsewhere))
                     }
                     val timingChanged = kind != original.kind || zone != (original.timeZone ?: "") ||
                         timingValue != initialTimingValue(original) || weekdays != original.weekdays.joinToString(",")
@@ -406,15 +410,15 @@ class SessionsController(
                     }
                     scheduleWrite("schedule.edit", payload) { c.scheduleEdit(original.id, original.updatedAt, patch) }
                 }
-                _section.update { it.copy(scheduleFeedback = "Saved to host.", scheduleSaving = false) }
+                _section.update { it.copy(scheduleFeedback = localize(R.string.i18n_msg_saved_to_host), scheduleSaving = false) }
                 loadSchedules()
             } catch (e: com.dshandroid.app.data.OperationsPendingException) {
                 onRefreshPendingOps()
                 _section.update {
-                    it.copy(scheduleSaving = false, schedulesError = "Write unconfirmed (operation ${e.operationId}). Check Pending operations before retrying.")
+                    it.copy(scheduleSaving = false, schedulesError = localize(R.string.i18n_msg_write_unconfirmed, e.operationId))
                 }
             } catch (e: Exception) {
-                _section.update { it.copy(scheduleSaving = false, schedulesError = e.message ?: "Save failed") }
+                _section.update { it.copy(scheduleSaving = false, schedulesError = e.message ?: localize(R.string.i18n_msg_save_failed)) }
             }
         }
     }
@@ -447,7 +451,7 @@ class SessionsController(
                     put("id", kotlinx.serialization.json.JsonPrimitive(task.id))
                 }
                 scheduleWrite("schedule.run", payload) { c.scheduleRun(task.id) }
-                _section.update { it.copy(scheduleFeedback = "Host confirmed delivery (not completion).") }
+                _section.update { it.copy(scheduleFeedback = localize(R.string.i18n_msg_delivery_confirmed)) }
                 loadSchedules()
             } catch (e: Exception) {
                 _section.update { it.copy(schedulesError = e.message) }
@@ -529,7 +533,7 @@ class SessionsController(
                 store.votedAnnouncements = voted
                 _section.update { it.copy(annVotedIds = voted, annSubmitting = false) }
             } catch (e: Exception) {
-                _section.update { it.copy(annSubmitting = false, announcementsError = e.message ?: "Vote failed") }
+                _section.update { it.copy(annSubmitting = false, announcementsError = e.message ?: localize(R.string.i18n_msg_vote_failed)) }
             }
         }
     }
@@ -550,7 +554,7 @@ class SessionsController(
         scope.launch {
             runCatching { c.scheduleHistory(task.id) }
                 .onSuccess { _section.update { s -> s.copy(scheduleHistoryPage = it, historyLoading = false) } }
-                .onFailure { e -> _section.update { it.copy(historyLoading = false, historyError = e.message ?: "History unavailable") } }
+                .onFailure { e -> _section.update { it.copy(historyLoading = false, historyError = e.message ?: localize(R.string.i18n_msg_history_unavailable)) } }
         }
     }
 
@@ -574,7 +578,7 @@ class SessionsController(
         val sessionId = record.targetSessionId ?: return
         scope.launch {
             _section.update { it.copy(deliveryStatuses = it.deliveryStatuses + (record.messageId to "checking")) }
-            val status = runCatching { c.deliveryStatus(sessionId, record.messageId) }.getOrNull() ?: "unverified"
+            val status = runCatching { c.deliveryStatus(sessionId, record.messageId) }.getOrNull() ?: localize(R.string.i18n_msg_unverified)
             _section.update { it.copy(deliveryStatuses = it.deliveryStatuses + (record.messageId to status)) }
         }
     }
@@ -605,7 +609,7 @@ class SessionsController(
         val c = clientProvider() ?: return
         val clean = path.trim()
         if (clean.isEmpty()) {
-            _section.update { it.copy(workbenchError = "Enter an absolute directory path.") }
+            _section.update { it.copy(workbenchError = localize(R.string.i18n_msg_enter_absolute_path)) }
             return
         }
         _section.update { it.copy(workbenchLoading = true, workbenchError = null) }
@@ -613,7 +617,7 @@ class SessionsController(
             runCatching { withContext(Dispatchers.IO) { c.workbenchBind(clean) } }
                 .onSuccess { binding -> _section.update { it.copy(workbenchLoading = false, workbench = binding) } }
                 .onFailure { e ->
-                    _section.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: "Bind failed") }
+                    _section.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: localize(R.string.i18n_msg_bind_failed)) }
                 }
         }
     }
@@ -625,7 +629,7 @@ class SessionsController(
             runCatching { withContext(Dispatchers.IO) { c.workbenchUnbind() } }
                 .onSuccess { binding -> _section.update { it.copy(workbenchLoading = false, workbench = binding) } }
                 .onFailure { e ->
-                    _section.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: "Unbind failed") }
+                    _section.update { it.copy(workbenchLoading = false, workbenchError = e.message ?: localize(R.string.i18n_msg_unbind_failed)) }
                 }
         }
     }
@@ -698,7 +702,7 @@ class SessionsController(
                     _section.update { s ->
                         if (s.contextDetailSessionId == sessionId) s.copy(
                             contextDetailLoading = false,
-                            contextDetailError = "Context detail unavailable for this session.",
+                            contextDetailError = localize(R.string.i18n_msg_context_detail_session),
                         ) else s
                     }
                     return@launch
@@ -733,7 +737,7 @@ class SessionsController(
                 _section.update { s ->
                     if (s.contextDetailSessionId == sessionId) s.copy(
                         contextDetailLoading = false,
-                        contextDetailError = e.message ?: "Context detail unavailable",
+                        contextDetailError = e.message ?: localize(R.string.i18n_msg_context_detail_unavailable),
                     ) else s
                 }
             }
@@ -767,7 +771,7 @@ class SessionsController(
                 throw e
             } catch (e: Exception) {
                 _section.update {
-                    it.copy(workspaceMgmtLoading = false, workspaceMgmtError = e.message ?: "Workspace list unavailable")
+                    it.copy(workspaceMgmtLoading = false, workspaceMgmtError = e.message ?: localize(R.string.i18n_msg_workspace_list_unavailable))
                 }
             }
         }
@@ -814,9 +818,9 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtFeedback = if (confirmed) "Workspace name updated on the Host." else null,
+                        workspaceMgmtFeedback = if (confirmed) localize(R.string.i18n_msg_ws_name_updated) else null,
                         workspaceMgmtError = if (confirmed) null
-                        else "Host did not confirm the new workspace name on read-back.",
+                        else localize(R.string.i18n_msg_ws_name_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -826,7 +830,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Rename failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_rename_failed)),
                     )
                 }
             }
@@ -842,11 +846,11 @@ class SessionsController(
         if (_section.value.workspaceMgmtBusyId != null) return
         if (!confirmed) {
             _section.update {
-                it.copy(workspaceMgmtError = "Removal cancelled — nothing was removed.", workspaceMgmtFeedback = null)
+                it.copy(workspaceMgmtError = localize(R.string.i18n_msg_removal_cancelled), workspaceMgmtFeedback = null)
             }
             return
         }
-        val name = _section.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }?.name ?: "workspace"
+        val name = _section.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }?.name ?: localize(R.string.i18n_workspace)
         _section.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
         scope.launch {
             try {
@@ -857,10 +861,10 @@ class SessionsController(
                     it.copy(
                         workspaceMgmtBusyId = null,
                         workspaceMgmtFeedback = if (gone) {
-                            "Removed the workspace registration \"$name\"; conversations and files on disk were not deleted."
+                            localize(R.string.i18n_msg_ws_removed, name)
                         } else null,
                         workspaceMgmtError = if (gone) null
-                        else "Host still lists the workspace on read-back; removal was not confirmed.",
+                        else localize(R.string.i18n_msg_ws_remove_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -870,7 +874,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Remove failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_remove_failed)),
                     )
                 }
             }
@@ -885,7 +889,7 @@ class SessionsController(
             .ifEmpty { _section.value.workspaces.map { it.workspaceId } }
         val anchor = com.dshandroid.app.data.firstOtherId(order, workspaceId)
         if (anchor == null) {
-            _section.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            _section.update { it.copy(workspaceMgmtFeedback = localize(R.string.i18n_msg_already_at_top), workspaceMgmtError = null) }
             return
         }
         _section.update { it.copy(workspaceMgmtBusyId = workspaceId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
@@ -900,9 +904,9 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtFeedback = if (atTop) "Workspace moved to the top on the Host." else null,
+                        workspaceMgmtFeedback = if (atTop) localize(R.string.i18n_msg_ws_moved_top) else null,
                         workspaceMgmtError = if (atTop) null
-                        else "Host order did not confirm the move to the top on read-back.",
+                        else localize(R.string.i18n_msg_ws_move_top_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -912,7 +916,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_reorder_failed)),
                     )
                 }
             }
@@ -926,7 +930,7 @@ class SessionsController(
         val row = _section.value.workspaceMgmt.firstOrNull { it.workspaceId == workspaceId }
         val anchor = com.dshandroid.app.data.firstOtherId(row?.sessionIds.orEmpty(), sessionId)
         if (anchor == null) {
-            _section.update { it.copy(workspaceMgmtFeedback = "Already at the top.", workspaceMgmtError = null) }
+            _section.update { it.copy(workspaceMgmtFeedback = localize(R.string.i18n_msg_already_at_top), workspaceMgmtError = null) }
             return
         }
         _section.update { it.copy(workspaceMgmtBusyId = sessionId, workspaceMgmtError = null, workspaceMgmtFeedback = null) }
@@ -945,9 +949,9 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtFeedback = if (atTop) "Conversation moved to the top on the Host." else null,
+                        workspaceMgmtFeedback = if (atTop) localize(R.string.i18n_msg_conv_moved_top) else null,
                         workspaceMgmtError = if (atTop) null
-                        else "Host order did not confirm the conversation move on read-back.",
+                        else localize(R.string.i18n_msg_conv_move_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -957,7 +961,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_reorder_failed)),
                     )
                 }
             }
@@ -974,7 +978,7 @@ class SessionsController(
         if (anchor == null) {
             _section.update {
                 it.copy(
-                    workspaceMgmtFeedback = if (moveUp) "Already at the top." else "Already at the bottom.",
+                    workspaceMgmtFeedback = if (moveUp) localize(R.string.i18n_msg_already_at_top) else localize(R.string.i18n_msg_already_at_bottom),
                     workspaceMgmtError = null,
                 )
             }
@@ -994,9 +998,9 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtFeedback = if (moved) "Workspace order updated on the Host." else null,
+                        workspaceMgmtFeedback = if (moved) localize(R.string.i18n_msg_ws_order_updated) else null,
                         workspaceMgmtError = if (moved) null
-                        else "Host order did not confirm the workspace move on read-back.",
+                        else localize(R.string.i18n_msg_ws_move_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -1006,7 +1010,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_reorder_failed)),
                     )
                 }
             }
@@ -1023,7 +1027,7 @@ class SessionsController(
         if (anchor == null) {
             _section.update {
                 it.copy(
-                    workspaceMgmtFeedback = if (moveUp) "Already at the top." else "Already at the bottom.",
+                    workspaceMgmtFeedback = if (moveUp) localize(R.string.i18n_msg_already_at_top) else localize(R.string.i18n_msg_already_at_bottom),
                     workspaceMgmtError = null,
                 )
             }
@@ -1048,9 +1052,9 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtFeedback = if (moved) "Conversation order updated on the Host." else null,
+                        workspaceMgmtFeedback = if (moved) localize(R.string.i18n_msg_conv_order_updated) else null,
                         workspaceMgmtError = if (moved) null
-                        else "Host order did not confirm the conversation move on read-back.",
+                        else localize(R.string.i18n_msg_conv_move_not_confirmed),
                     )
                 }
             } catch (e: CancellationException) {
@@ -1060,7 +1064,7 @@ class SessionsController(
                 _section.update {
                     it.copy(
                         workspaceMgmtBusyId = null,
-                        workspaceMgmtError = (e.message ?: "Reorder failed") + " — not retried automatically.",
+                        workspaceMgmtError = localize(R.string.i18n_msg_not_retried_suffix, e.message ?: localize(R.string.i18n_msg_reorder_failed)),
                     )
                 }
             }

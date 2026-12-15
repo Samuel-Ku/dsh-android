@@ -1,5 +1,7 @@
 package com.dshandroid.app.ui
 
+import com.dshandroid.app.R
+
 import android.content.Context
 import com.dshandroid.app.data.GatewayApi
 import com.dshandroid.app.data.cache.OperationsJournal
@@ -190,6 +192,7 @@ class SupportController(
     private val clientProvider: () -> GatewayApi?,
     private val scope: CoroutineScope,
     private val appContext: Context,
+    private val localize: MessageLocalizer = MessageLocalizer { id, args -> appContext.getString(id, *args) },
     private val cache: SessionCache,
     private val opsJournal: OperationsJournal,
     private val profilesStore: ProfilesStore,
@@ -261,7 +264,7 @@ class SupportController(
             _section.update { it.copy(crashLogsLoading = false) }
             throw e
         } catch (e: Exception) {
-            _section.update { it.copy(crashLogsLoading = false, crashLogsError = e.message ?: "Crash logs unavailable") }
+            _section.update { it.copy(crashLogsLoading = false, crashLogsError = e.message ?: localize(R.string.i18n_msg_crash_logs_unavailable)) }
         }
     }
 
@@ -293,10 +296,10 @@ class SupportController(
             runCatching { relayStore.vaultStatus() }.getOrNull(),
         )
         return when {
-            statuses.any { it == VaultStatus.UNDECRYPTABLE } -> "Keystore (undecryptable — reconnect required)"
-            statuses.any { it == VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP } -> "Keystore (plain backup retained)"
+            statuses.any { it == VaultStatus.UNDECRYPTABLE } -> localize(R.string.i18n_msg_token_storage_undecryptable)
+            statuses.any { it == VaultStatus.KEYSTORE_WITH_PLAIN_BACKUP } -> localize(R.string.i18n_msg_token_storage_backup)
             statuses.any { it == VaultStatus.KEYSTORE } -> "Keystore"
-            else -> "plain (fallback)"
+            else -> localize(R.string.i18n_msg_token_storage_plain)
         }
     }
 
@@ -374,18 +377,18 @@ class SupportController(
                 includeCrashLogs = includeCrashLogs,
             )
         }.getOrElse { e ->
-            _section.update { it.copy(feedbackResult = e.message ?: "Invalid feedback") }
+            _section.update { it.copy(feedbackResult = e.message ?: localize(R.string.i18n_msg_invalid_feedback)) }
             return
         }
         _section.update { it.copy(feedbackSending = true, feedbackResult = null) }
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { c.submitFeedback(body) } }
-                .onSuccess { _section.update { it.copy(feedbackSending = false, feedbackResult = "Feedback sent. Thank you!") } }
+                .onSuccess { _section.update { it.copy(feedbackSending = false, feedbackResult = localize(R.string.i18n_msg_feedback_sent)) } }
                 .onFailure { e ->
                     _section.update {
                         it.copy(
                             feedbackSending = false,
-                            feedbackResult = (e.message ?: "Feedback failed") + " — your text is preserved; you can retry.",
+                            feedbackResult = localize(R.string.i18n_msg_feedback_retry_suffix, e.message ?: localize(R.string.i18n_msg_feedback_failed)),
                         )
                     }
                 }
@@ -404,7 +407,7 @@ class SupportController(
                 it.copy(
                     doctorLoading = false,
                     doctorTarget = target,
-                    doctorError = if (target == null) "Doctor target unavailable on this host — the prompt can still be copied." else null,
+                    doctorError = if (target == null) localize(R.string.i18n_msg_doctor_target_unavailable) else null,
                 )
             }
         }
@@ -453,9 +456,9 @@ class SupportController(
                     it.copy(
                         doctorStarting = false,
                         doctorError = if (createdId != null) {
-                            "Doctor session created but the prompt was not sent — it is kept in the sheet for copying."
+                            localize(R.string.i18n_msg_doctor_created_no_prompt)
                         } else {
-                            e.message ?: "Could not start the doctor session"
+                            e.message ?: localize(R.string.i18n_msg_doctor_start_failed)
                         },
                     )
                 }
@@ -490,10 +493,9 @@ class SupportController(
                     teamsBoard = teams,
                     tasksError = when {
                         board == null && teams == null ->
-                            "Boards unavailable on this host." +
-                                (failureDetail?.let { " ($it)" } ?: "")
+                            if (failureDetail != null) localize(R.string.i18n_msg_boards_unavailable_detail, failureDetail) else localize(R.string.i18n_msg_boards_unavailable)
                         board != null && !board.available && teams != null && !teams.available ->
-                            "No compatible board service on this host (check plugin diagnostics)."
+                            localize(R.string.i18n_msg_no_boards_service)
                         else -> null
                     },
                 )
@@ -509,7 +511,7 @@ class SupportController(
             runCatching { withContext(Dispatchers.IO) { c.sessionCostInsights(sessionId) } }
                 .onSuccess { cost -> _section.update { it.copy(sessionCost = cost, costLoading = false) } }
                 .onFailure { e ->
-                    _section.update { it.copy(costLoading = false, costError = e.message ?: "Cost insights unavailable") }
+                    _section.update { it.copy(costLoading = false, costError = e.message ?: localize(R.string.i18n_msg_cost_unavailable)) }
                 }
         }
     }
@@ -531,7 +533,7 @@ class SupportController(
                 }
             } catch (e: Exception) {
                 _section.update {
-                    it.copy(preflightLoading = false, preflightError = e.message ?: "Preflight failed")
+                    it.copy(preflightLoading = false, preflightError = e.message ?: localize(R.string.i18n_msg_preflight_failed))
                 }
             }
         }
@@ -555,7 +557,7 @@ class SupportController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _section.update { it.copy(hostDescribeError = e.message ?: "Host info unavailable") }
+                _section.update { it.copy(hostDescribeError = e.message ?: localize(R.string.i18n_msg_host_info_unavailable)) }
                 null
             }
             val diag = try {
@@ -563,7 +565,7 @@ class SupportController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _section.update { it.copy(gatewayDiagnosticsError = e.message ?: "Gateway diagnostics unavailable") }
+                _section.update { it.copy(gatewayDiagnosticsError = e.message ?: localize(R.string.i18n_msg_gateway_diag_unavailable)) }
                 null
             }
             _section.update {
@@ -571,8 +573,8 @@ class SupportController(
                     hostDescribe = host ?: it.hostDescribe,
                     gatewayDiagnostics = diag ?: it.gatewayDiagnostics,
                     hostGatewayLoading = false,
-                    hostDescribeError = if (host == null) it.hostDescribeError ?: "Host info unavailable" else null,
-                    gatewayDiagnosticsError = if (diag == null) it.gatewayDiagnosticsError ?: "Gateway diagnostics unavailable" else null,
+                    hostDescribeError = if (host == null) it.hostDescribeError ?: localize(R.string.i18n_msg_host_info_unavailable) else null,
+                    gatewayDiagnosticsError = if (diag == null) it.gatewayDiagnosticsError ?: localize(R.string.i18n_msg_gateway_diag_unavailable) else null,
                 )
             }
         } catch (e: CancellationException) {
@@ -671,7 +673,7 @@ class SupportController(
                         marketFetchedAt = page.fetchedAt ?: it.marketFetchedAt,
                         marketLoading = false,
                         marketError = if (!page.available) {
-                            "Plugin market unavailable${page.code?.let { code -> " ($code)" } ?: ""}."
+                            localize(R.string.i18n_msg_market_unavailable_code, page.code?.let { " ($it)" } ?: "")
                         } else {
                             null
                         },
@@ -681,7 +683,7 @@ class SupportController(
                 _section.update { it.copy(marketLoading = false) }
                 throw e
             } catch (e: Exception) {
-                _section.update { it.copy(marketLoading = false, marketError = e.message ?: "Plugin market unavailable") }
+                _section.update { it.copy(marketLoading = false, marketError = e.message ?: localize(R.string.i18n_msg_market_unavailable)) }
             }
         }
     }
@@ -712,7 +714,7 @@ class SupportController(
                 _section.update { it.copy(pluginDetailsLoading = false) }
                 throw e
             } catch (e: Exception) {
-                _section.update { it.copy(pluginDetailsLoading = false, pluginDetailsError = e.message ?: "Plugin details unavailable") }
+                _section.update { it.copy(pluginDetailsLoading = false, pluginDetailsError = e.message ?: localize(R.string.i18n_msg_plugin_details_unavailable)) }
             }
         }
     }
@@ -729,7 +731,7 @@ class SupportController(
                 _section.update { it.copy(pluginReadmeLoading = false) }
                 throw e
             } catch (e: Exception) {
-                _section.update { it.copy(pluginReadmeLoading = false, pluginReadmeError = e.message ?: "README unavailable") }
+                _section.update { it.copy(pluginReadmeLoading = false, pluginReadmeError = e.message ?: localize(R.string.i18n_msg_readme_unavailable)) }
             }
         }
     }
@@ -804,7 +806,7 @@ class SupportController(
                 _section.update {
                     it.copy(
                         modelSettingsLoading = false,
-                        modelSettingsError = e.message ?: "Model settings unavailable",
+                        modelSettingsError = e.message ?: localize(R.string.i18n_msg_model_settings_unavailable),
                     )
                 }
             }
@@ -848,7 +850,7 @@ class SupportController(
                     if (found.isEmpty()) {
                         it.copy(
                             modelSettingsDiscovering = false,
-                            modelSettingsDiscoverError = "No models were returned by this provider.",
+                            modelSettingsDiscoverError = localize(R.string.i18n_msg_no_models_returned),
                             discoveredModels = emptyList(),
                         )
                     } else {
@@ -862,7 +864,7 @@ class SupportController(
                 _section.update {
                     it.copy(
                         modelSettingsDiscovering = false,
-                        modelSettingsDiscoverError = e.message ?: "Model discovery failed",
+                        modelSettingsDiscoverError = e.message ?: localize(R.string.i18n_msg_model_discovery_failed),
                     )
                 }
             }
@@ -909,7 +911,7 @@ class SupportController(
         val pendingKeyPresent = pendingKey.isNotEmpty()
         val validationError =
             if (_section.value.modelSettings?.writable != true) {
-                "Read-only on this host."
+                localize(R.string.i18n_msg_readonly_on_host)
             } else {
                 com.dshandroid.app.data.providerEditValidationError(draft, pendingKeyPresent)
             }
@@ -922,12 +924,12 @@ class SupportController(
         val doUnsetKey = !doSetKey && clearKey &&
             draft.keyConfigured == true && !draft.keyRef.isNullOrBlank()
         if (ops.isEmpty() && !doSetKey && !doUnsetKey) {
-            _section.update { it.copy(modelSettingsEditError = "Nothing to save.") }
+            _section.update { it.copy(modelSettingsEditError = localize(R.string.i18n_msg_nothing_to_save)) }
             return
         }
         if (ops.isNotEmpty() && draft.revision == null) {
             _section.update {
-                it.copy(modelSettingsEditError = "Settings revision unavailable — refresh before saving.")
+                it.copy(modelSettingsEditError = localize(R.string.i18n_msg_settings_revision_unavailable))
             }
             return
         }
@@ -948,7 +950,7 @@ class SupportController(
                     _section.update { it.copy(modelSettingsSaving = false) }
                     throw e
                 } catch (e: Exception) {
-                    settingsError = e.message ?: "Save failed"
+                    settingsError = e.message ?: localize(R.string.i18n_msg_save_failed)
                 }
             }
             var keyError: String? = null
@@ -965,7 +967,7 @@ class SupportController(
                     _section.update { it.copy(modelSettingsSaving = false) }
                     throw e
                 } catch (e: Exception) {
-                    keyError = e.message ?: "Key could not be saved"
+                    keyError = e.message ?: localize(R.string.i18n_msg_key_could_not_be_saved)
                 }
             }
             val outcome = com.dshandroid.app.data.modelSettingsSaveOutcome(
@@ -974,7 +976,14 @@ class SupportController(
                 hasKeyAction = doSetKey || doUnsetKey,
                 keyError = keyError,
             )
-            val message = com.dshandroid.app.data.modelSettingsSaveMessage(outcome, settingsError, keyError)
+            val message = when (outcome) {
+                com.dshandroid.app.data.ModelSettingsSaveOutcome.SUCCESS -> localize(R.string.i18n_msg_provider_saved)
+                com.dshandroid.app.data.ModelSettingsSaveOutcome.SETTINGS_FAILED -> settingsError ?: localize(R.string.i18n_msg_save_failed)
+                com.dshandroid.app.data.ModelSettingsSaveOutcome.PARTIAL_KEY_FAILED ->
+                    localize(R.string.i18n_msg_settings_saved_key_failed, keyError ?: localize(R.string.i18n_unknown_error))
+                com.dshandroid.app.data.ModelSettingsSaveOutcome.KEY_FAILED ->
+                    localize(R.string.i18n_msg_key_failed_detail, keyError ?: localize(R.string.i18n_unknown_error))
+            }
             _section.update { state ->
                 when (outcome) {
                     com.dshandroid.app.data.ModelSettingsSaveOutcome.SUCCESS -> state.copy(
